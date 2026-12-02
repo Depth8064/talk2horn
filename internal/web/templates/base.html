@@ -4,19 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"selfRequestsOnly":true,"includeIndicatorStyles":false}'>
-  <title>Go Template</title>
+  <title>talk2horn · Paging console</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/htmx.min.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
-<body>
+<body hx-history="false">
+  <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">t2h</span>talk2horn</a><div class="topbar-actions">{{if .CSRF}}<a href="/password">Change password</a><form action="/logout" method="post"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="quiet" type="submit">Sign out</button></form>{{else}}<span class="muted">Your voice. Every corner.</span>{{end}}</div></header>
   <main>
-    <header>
-      <h1>Go Template</h1>
-      <p>Your new project starts here.</p>
-    </header>
-    {{template "home" .}}
-    <footer><a href="/healthz">Service health</a></footer>
+    {{if eq .View "login"}}{{template "login" .}}{{else if eq .View "password"}}{{template "password" .}}{{else}}{{template "home" .}}{{end}}
+    <footer><span>talk2horn / Local paging bridge</span><a href="/healthz">Service health</a></footer>
   </main>
 </body>
 </html>{{end}}

@@ -4,19 +4,44 @@ weight = 40
 +++
 <h2>Docker Compose</h2>
 <pre><code>cp .env.example .env
+# Set APP_ADMIN_PASSWORD to a unique 16+ character password before starting.
 docker compose up --build -d
 docker compose logs -f
 curl http://localhost:8080/healthz
 docker compose down</code></pre>
-<p>Compose reads <code>.env</code> for the host port and log level.
+<p>Compose reads <code>.env</code> for the host port, log level, bootstrap password,
+and cookie policy. Sign in as <code>admin</code> and replace the bootstrap password.
+The changed hash, forced-change state, and Protect connection are retained in a
+named volume at <code>/data</code>; restarting with the old environment value
+does not reset the password. Do not remove the volume to update the application.</p>
+<p>
 The multistage image contains a static binary and CA certificates, runs as
 UID/GID 65532, and provides a built-in health check. Compose uses a read-only
-filesystem, drops capabilities, and prevents privilege escalation. No secrets,
+root filesystem with a writable data volume, drops capabilities, and prevents privilege escalation. No secrets,
 source files, shell, or docs are included in the runtime image.</p>
 <p>The default host binding is <code>127.0.0.1</code>. For remote use, put a
 TLS reverse proxy in front of it. If the proxy is another container, connect it
 to the same Docker network and use <code>app:8080</code> instead of loopback.
-Do not expose future administrative routes without authentication.</p>
+Set <code>APP_COOKIE_SECURE=true</code> behind your HTTPS proxy; the example
+disables it only to support localhost HTTP. Built-in login remains required.
+The application does not infer transport or client identity from forwarded headers:
+login limits use the direct peer, so a proxy shares that peer's budget.</p>
+<h2>Secrets and persistence</h2>
+<p>Keep <code>.env</code> private and untracked. On native or custom container
+deployments, <code>APP_ADMIN_PASSWORD_FILE</code> is a secret-file alternative;
+unset <code>APP_ADMIN_PASSWORD</code> when using it. The default Compose example
+uses the environment source. A bootstrap secret file is not an administrator
+password reset mechanism.</p>
+<p>Protect credentials are stored in plaintext in the restricted data file
+because the service must log in to the console. Restrict volume access and
+backups; never mount it into an unrelated service. On Windows, configure the
+directory ACL: Unix permission modes are not a substitute for Windows access
+control. Run one instance per data directory. Sessions are memory-only and
+all browsers must sign in again after restart.</p>
+<p>There is no email recovery or self-service password reset in this slice.
+Back up configuration securely before changes. A lost administrator password
+requires an operator-controlled recovery procedure, not reuse of the initial
+environment value. Removing the volume destroys the saved configuration.</p>
 <h2>Container registry (off by default)</h2>
 <p>After explicit setup, relevant passing protected-main CI triggers dev images.
 Only successful main push runs from this repository's CI are accepted, never

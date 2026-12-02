@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mstrhakr/go-template/internal/config"
+	"github.com/Depth8064/talk2horn/internal/auth"
+	"github.com/Depth8064/talk2horn/internal/config"
 )
 
 func TestCheckHealth(t *testing.T) {
@@ -33,11 +34,12 @@ func TestCheckHealth(t *testing.T) {
 }
 
 func TestRunShutdown(t *testing.T) {
+	cfg := lifecycleConfig(t, "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	done := make(chan error, 1)
 	go func() {
-		done <- run(ctx, config.Config{Addr: "127.0.0.1:0"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		done <- run(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	}()
 	select {
 	case err := <-done:
@@ -55,7 +57,24 @@ func TestRunListenFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	if err := run(context.Background(), config.Config{Addr: listener.Addr().String()}, slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
+	if err := run(context.Background(), lifecycleConfig(t, listener.Addr().String()), slog.New(slog.NewTextHandler(io.Discard, nil))); err == nil {
 		t.Fatal("expected listen error")
 	}
+}
+
+func lifecycleConfig(t *testing.T, addr string) config.Config {
+	t.Helper()
+	cfg := config.Config{Addr: addr, DataDir: t.TempDir()}
+	store, err := config.OpenStore(cfg.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := auth.HashPassword("initial-test-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveAdmin(config.Admin{PasswordHash: hash}); err != nil {
+		t.Fatal(err)
+	}
+	return cfg
 }

@@ -145,7 +145,7 @@ steps for incidents. No automated policy can neutralize a compromised sole owner
 
 Depends on GitHub's token, environment, artifact, ruleset and hosted-runner
 services; npm/Go registries and approved upstream tools; GHCR when enabled.
-Consumed by future feature contracts: link specific REPO IDs rather than copying
+Consumed by [WEB](web.md): REPO-004, REPO-007, REPO-008. Other feature contracts link specific REPO IDs rather than copying
 these workflows. EXAMPLE references REPO-008; it does not approve this contract.
 
 ## Acceptance Cases

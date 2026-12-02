@@ -12,6 +12,21 @@ about whether the pure-Go FDK candidate can encode the required format.
 
 ## Executive Recommendation
 
+### Superseding owner decision: browser-first setup
+
+The owner subsequently rejected the CLI-first milestone and selected a usable
+web UI from the start, built up in parts. The first application slice is
+administrator login, environment/.env bootstrap with forced first password
+replacement, saved server-side Protect settings, and read-only device discovery.
+Built-in login is required even behind a reverse proxy. See the
+[WEB contract](contracts/web.md) for owner choices versus implementation defaults.
+
+The older no-new-web-UI proposal and required `--discover` milestone below are
+retained as historical proposals and are superseded, not additional deliverables.
+Discovery now runs from the authenticated browser. Hardware audio testing still
+precedes SIP; its eventual UI replaces a required `--test-zone` CLI workflow.
+This slice deliberately does not install FFmpeg before audio exists.
+
 The bridge is plausible, but the original handoff is not yet a build-ready
 specification. Use one Go daemon plus separately packaged FFmpeg in a Docker-first
 deployment. This explicitly supersedes the handoff's no-external-runtime-tools

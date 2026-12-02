@@ -1,0 +1,115 @@
++++
+title = 'Web Setup Contract'
+weight = 4
++++
+# WEB: Authenticated Setup And Protect Discovery
+
+**Status:** Draft with individual owner decisions recorded; implementation defaults are not blanket owner approval.
+
+## Purpose And Scope
+
+Deliver a usable browser-first application incrementally. This slice covers
+single-administrator authentication, durable Protect connection settings, and
+read-only inventory. SIP, zones, playback, and FFmpeg integration are later work.
+
+## Ownership
+
+The owner chooses product behavior. Go owns authentication, persistence, Protect
+requests, and escaped HTML. Self-hosted htmx enhances forms without replacing
+full-page submission. Operators secure the deployment, data volume, and backups.
+
+## Requirements
+
+### WEB-001: Administrator Bootstrap
+
+On a fresh data directory, require a deployment-provided bootstrap password,
+provided by environment or a secret file. Use username `admin`. Require a
+different password before accessing Protect settings or discovery. Persist only
+a salted password hash, never the administrator plaintext password. Existing
+administrator state takes precedence over the bootstrap value on restart.
+
+### WEB-002: Session Boundary
+
+Protect application pages and all mutations. Keep minimal `/healthz` liveness
+public. Rotate sessions on sign-in and password replacement; replacement
+invalidates all previous sessions. Logout invalidates the current session.
+Use bounded, expiring server-side sessions, HttpOnly/SameSite cookies, mutation
+tokens, cross-origin rejection, and bounded password-verification concurrency.
+Do not trust forwarded client IP or protocol headers implicitly.
+
+### WEB-003: Server-Side Settings
+
+Persist settings in a private YAML file under the data directory. Never return
+saved Protect passwords to the browser or include credentials/tokens in logs.
+Leaving its password blank retains it only for the same host and username;
+changing either requires explicitly supplying a password. Save changes through
+a restricted temporary file, replacing the destination before updating memory.
+Protect credentials remain recoverable plaintext on disk: volume access and
+backups must be restricted. Run only one instance against a data directory.
+
+### WEB-004: Read-Only Discovery
+
+Test authentication and inventory through the UI, not a required discovery CLI.
+Read `bootstrap.speakers`, `cameras`, and `chimes` when present. Distinguish an
+empty collection, absent capability metadata, and a failed request. Display
+device IDs, names, model/type, MAC, address, source collection and speaker flag.
+Inventory membership is not proof of horn playback support.
+
+Use a private cookie jar and bounded requests, reject redirects, and retry an
+authenticated 401/403 at most once after reauthentication. Never arm talkback
+or emit audio during discovery. Explain firmware/permission errors without
+returning console bodies or secrets.
+
+### WEB-005: Browser And Deployment Behavior
+
+Retain escaped templates, local assets, CSP, keyboard support, mobile layout,
+visible errors, and a usable no-JavaScript form path. Never imply paging works
+in this slice. Provide durable writable data under a read-only container root.
+
+## Dependencies
+
+Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
+Depends on the private, firmware-dependent Protect API and operator network/TLS
+configuration. Consumed by future zone/audio/SIP setup; those contracts do not
+exist yet.
+
+## Acceptance Cases
+
+- Fresh startup without a bootstrap secret fails clearly.
+- The bootstrap login cannot read or change Protect settings before replacement.
+- Restart with the old environment value does not reset a changed password.
+- Missing/incorrect mutation tokens and cross-origin POSTs are rejected.
+- Password replacement invalidates existing sessions; logout cannot reuse one.
+- Saving a Protect password never returns it in HTML; changing host requires
+  explicitly providing credentials.
+- A simulated HTTPS console returns speakers, cameras, and chimes without any
+  talkback requests; one expired session is refreshed, persistent refusal stops.
+- Untrusted console names render as text in full pages and htmx fragments.
+- Core forms work without JavaScript and remain usable on narrow screens.
+
+## Decisions
+
+Explicit owner choices: web UI from the start, not CLI-first; built-in single
+administrator login; environment/.env bootstrap with forced first replacement.
+Docker-first FFmpeg packaging was separately chosen for later audio work.
+These supersede the earlier CLI-first/no-new-UI proposals.
+
+Implementation defaults proposed for review, not independently owner-approved:
+16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;
+12-hour in-memory sessions (maximum 128); five login attempts per direct peer
+per minute (maximum 1,024 tracked peers), two pending verification slots;
+Secure cookies and verified outbound TLS by default, explicit development HTTP
+and self-signed-console exceptions. Loopback-only native listen by default.
+No recovery/email/registration/multi-user roles in this slice.
+
+## Verification
+
+Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
+`make check-security`, and `make docs` passed. Desktop/mobile browser inspection
+and post-restart password verification were also performed. Detailed scope,
+toolchain differences, and limitations are in [verification](../verification.md).
+Container checks were attempted but blocked by the unavailable Docker engine.
+Tests, browser checks, container checks, and hardware observations are separate
+evidence. Windows filesystem replacement
+must not be described as a universal atomic/crash-durable guarantee.
+No real console, credentials, SIP registration, or physical audio has been tested.
