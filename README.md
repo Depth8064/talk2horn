@@ -17,6 +17,10 @@ network without sending credentials. Docker bridges and VLANs may hide devices;
 manual entry remains available. This version saves one connection and uses
 console-account authentication. Multi-console management and API-key pairing
 are not implemented yet.
+UniFi password accounts can complete six-digit authenticator challenges in the
+web UI where the console permits this login method. Codes are never saved;
+expired sessions or restarts may require fresh verification. Federated SSO and
+push/passkey authentication are not implemented.
 
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)

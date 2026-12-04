@@ -7,7 +7,7 @@ document.addEventListener('htmx:beforeRequest', () => {
 });
 
 document.addEventListener('htmx:beforeSwap', event => {
-  if ([422, 502].includes(event.detail.xhr.status)) {
+  if ([422, 429, 502].includes(event.detail.xhr.status)) {
     event.detail.shouldSwap = true;
     event.detail.isError = false;
   }

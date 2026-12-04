@@ -89,6 +89,39 @@ test('console search preserves unsaved fields and selection does not save', asyn
   await expect(page.getByLabel('Console address')).not.toHaveValue('https://192.168.10.5');
 });
 
+test('MFA challenge and rate-limit fragments clear codes and remain usable', async ({ page }) => {
+  await page.goto('/');
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection' }).click();
+  await expect(page.getByRole('status')).toContainText('Connection saved.');
+  const csrf = await page.locator('input[name="csrf"]').first().inputValue();
+  let requests = 0;
+  await page.route('**/protect/discover', async route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(form.get('csrf')).toBe(csrf);
+    if (requests > 0) expect(form.get('mfa_code')).toBe('654321');
+    await route.fulfill({
+      status: requests++ === 0 ? 422 : 429,
+      contentType: 'text/html',
+      body: `<div class="panel-heading"><h2>Protect devices</h2>
+        <form action="/protect/discover" method="post" hx-post="/protect/discover" hx-target="#workspace">
+          <input type="hidden" name="csrf" value="${csrf}">
+          <label for="mfa-code">Authenticator code</label>
+          <input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+          <button type="submit">Verify and discover</button>
+        </form></div><div role="alert">${requests === 1 ? 'Enter a current code.' : 'Too many verification attempts.'}</div>`,
+    });
+  });
+  await page.getByRole('button', { name: 'Discover devices' }).click();
+  await expect(page.getByLabel('Authenticator code')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel('Authenticator code').fill('654321');
+  await page.getByRole('button', { name: 'Verify and discover' }).click();
+  await expect(page.getByRole('alert')).toContainText('Too many verification attempts.');
+  await expect(page.getByLabel('Authenticator code')).toHaveValue('');
+  expect(await page.content()).not.toContain('654321');
+});
+
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({
     baseURL, javaScriptEnabled: false, storageState: testInfo.project.use.storageState,

@@ -2,9 +2,12 @@ package protect
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,7 +68,7 @@ func TestLoginFailureGuidance(t *testing.T) {
 		status int
 		want   string
 	}{
-		{"MFA challenge", 499, "multi-factor authentication may be required; use a dedicated local-only console account"},
+		{"MFA challenge", 499, ErrMFARequired.Error()},
 		{"unauthorized", http.StatusUnauthorized, "Protect login returned HTTP 401"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -97,6 +100,121 @@ func TestLoginFailureGuidance(t *testing.T) {
 				t.Fatalf("failed login retried or accepted: requests=%d, loggedIn=%v", requests, client.loggedIn)
 			}
 		})
+	}
+}
+
+func TestAuthenticatorLoginAndExpiredSession(t *testing.T) {
+	var tokens []string
+	expire := false
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			var body struct {
+				Token *string `json:"token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			code := ""
+			if body.Token != nil {
+				code = *body.Token
+			}
+			tokens = append(tokens, code)
+			if code == "" {
+				if body.Token != nil {
+					t.Error("empty token should be omitted")
+				}
+				w.Header().Set("X-CSRF-Token", "challenge-csrf")
+				w.WriteHeader(499)
+				return
+			}
+			if r.Header.Get("X-CSRF-Token") != "challenge-csrf" {
+				t.Error("missing challenge CSRF token")
+			}
+			if code == "111111" {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, "private-rejection-body")
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-token", Path: "/"})
+			return
+		}
+		if r.URL.Path != "/proxy/protect/api/bootstrap" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		if expire {
+			expire = false
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"speakers":[{"id":"horn"}]}`)
+	}))
+	defer console.Close()
+	client, err := NewClient(config.Protect{Host: console.URL, Username: "account@example.test", Password: "private-password", InsecureTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	for range 2 {
+		if _, err := client.Discover(context.Background()); !errors.Is(err, ErrMFARequired) {
+			t.Fatalf("expected MFA challenge: %v", err)
+		}
+	}
+	if len(tokens) != 1 {
+		t.Fatal("repeated discovery retried a pending challenge")
+	}
+	if _, err := client.DiscoverWithMFA(context.Background(), "bad-code"); !errors.Is(err, ErrMFARequired) || len(tokens) != 1 {
+		t.Fatal("invalid code was sent to the console", err)
+	}
+	if _, err := client.DiscoverWithMFA(context.Background(), "111111"); !errors.Is(err, ErrMFARequired) ||
+		strings.Contains(err.Error(), "private-rejection-body") || strings.Contains(err.Error(), "111111") {
+		t.Fatal("incorrect rejection or leaked MFA code/body", err)
+	}
+	if devices, err := client.DiscoverWithMFA(context.Background(), "222222"); err != nil || len(devices) != 1 {
+		t.Fatal("MFA login failed", devices, err)
+	}
+	expire = true
+	if _, err := client.Discover(context.Background()); !errors.Is(err, ErrMFARequired) {
+		t.Fatal("expired session did not request fresh MFA", err)
+	}
+	if _, err := client.DiscoverWithMFA(context.Background(), "333333"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(tokens, []string{"", "111111", "222222", "", "333333"}) {
+		t.Fatalf("unexpected token submissions: %v", tokens)
+	}
+}
+
+func TestAuthenticatorCodeIsNotReplayedDuringRefresh(t *testing.T) {
+	var tokens []string
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/login" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var body struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		tokens = append(tokens, body.Token)
+		if body.Token == "" {
+			w.WriteHeader(499)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-token", Path: "/"})
+	}))
+	defer console.Close()
+	client, err := NewClient(config.Protect{Host: console.URL, Username: "account@example.test", Password: "private-password", InsecureTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.DiscoverWithMFA(context.Background(), "222222"); !errors.Is(err, ErrMFARequired) {
+		t.Fatal("expected fresh challenge after discovery refusal", err)
+	}
+	if !slices.Equal(tokens, []string{"222222", ""}) {
+		t.Fatalf("MFA code was replayed: %v", tokens)
 	}
 }
 

@@ -17,6 +17,7 @@ p { line-height: 1.6; }
 .eyebrow { font-size: .66rem; font-weight: 750; letter-spacing: .13em; margin: 0 0 .65rem; color: #52716e; }
 .page-heading, .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .page-heading { margin-bottom: 2rem; }
+.panel-heading { flex-wrap: wrap; }
 .page-heading p { margin-bottom: 0; }
 .badge { border-radius: 2rem; padding: .5rem .85rem; background: #d8ede3; color: #24584b; font-size: .73rem; white-space: nowrap; font-weight: 650; }
 .subtle { background: #f0f4f4; color: #566d75; }

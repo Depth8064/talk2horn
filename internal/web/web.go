@@ -38,6 +38,7 @@ type pageData struct {
 	LastDiscovery string
 	Consoles      []protect.Console
 	ConsoleSearch bool
+	MFARequired   bool
 }
 
 type server struct {
@@ -53,6 +54,7 @@ type server struct {
 	devices       []protect.Device
 	discovered    bool
 	discoveredAt  time.Time
+	mfaRequired   bool
 	findConsoles  func(context.Context) ([]protect.Console, error)
 	searchSlots   chan struct{}
 }
@@ -311,7 +313,8 @@ func (s *server) data(session auth.Session) pageData {
 	hasPassword := settings.Password != ""
 	settings.Password = ""
 	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
-		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered}
+		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
+		MFARequired: s.mfaRequired}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -388,6 +391,7 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 		s.devices = nil
 		s.discovered = false
 		s.discoveredAt = time.Time{}
+		s.mfaRequired = false
 	}
 	s.mu.Unlock()
 	data := s.data(session)
@@ -409,6 +413,7 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 }
 
 func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	code := strings.TrimSpace(r.PostForm.Get("mfa_code"))
 	s.mu.Lock()
 	settings := s.store.Snapshot().Protect
 	var err error
@@ -417,26 +422,41 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	client := s.client
 	s.mu.Unlock()
+	limited := code != "" && !s.sessions.AllowLogin("protect-mfa")
+	if limited {
+		err = errors.New("too many Protect verification attempts; wait one minute and try a fresh code")
+	}
 	var devices []protect.Device
 	if err == nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 		defer cancel()
-		devices, err = client.Discover(ctx)
+		devices, err = client.DiscoverWithMFA(ctx, code)
 	}
 	s.mu.Lock()
-	if err == nil && settings != s.store.Snapshot().Protect {
+	if settings != s.store.Snapshot().Protect {
 		err = errors.New("connection settings changed; discover again")
-	}
-	if err == nil {
+	} else if err == nil {
 		s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
+		s.mfaRequired = false
+	} else if errors.Is(err, protect.ErrMFARequired) {
+		s.mfaRequired = true
 	}
 	s.mu.Unlock()
 	data := s.data(session)
 	status := http.StatusOK
 	if err != nil {
-		s.logger.Warn("Protect discovery failed", "error", err)
 		data.Error = err.Error()
 		status = http.StatusBadGateway
+		if errors.Is(err, protect.ErrMFARequired) {
+			s.logger.Info("Protect sign-in requires authenticator verification")
+			status = http.StatusUnprocessableEntity
+		} else {
+			s.logger.Warn("Protect discovery failed", "error", err)
+		}
+		if limited {
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", "60")
+		}
 	} else {
 		data.Notice = "Discovery complete. No playback was started."
 	}

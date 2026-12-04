@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
@@ -9,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -232,6 +236,95 @@ func TestDiscoveryUI(t *testing.T) {
 		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "<dd>No</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestAuthenticatorVerificationUI(t *testing.T) {
+	expire := false
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			var body struct {
+				Token string `json:"token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			if body.Token == "" {
+				w.WriteHeader(499)
+			} else if body.Token == "654321" {
+				http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-mfa-session", Path: "/"})
+			} else {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, "private-rejection-body")
+			}
+			return
+		}
+		if expire {
+			expire = false
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"speakers":[{"id":"horn-after-mfa"}]}`)
+	}))
+	defer console.Close()
+	var logs bytes.Buffer
+	b := &browser{t: t, cfg: config.Config{DataDir: t.TempDir(), BootstrapPassword: initialPassword}}
+	handler, err := Handler(b.cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.handler = handler
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	b.request("POST", "/settings/protect", url.Values{
+		"csrf": {token}, "host": {console.URL}, "username": {"account@example.test"},
+		"password": {"private-account-password"}, "insecure_tls": {"on"},
+	}, nil)
+	before, err := os.ReadFile(filepath.Join(b.cfg.DataDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"HX-Request": "true"}
+	verify := func(code string) *httptest.ResponseRecorder {
+		return b.request("POST", "/protect/discover", url.Values{"csrf": {token}, "mfa_code": {code}}, headers)
+	}
+	challenge := verify("")
+	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
+		t.Fatal("MFA challenge not presented", challenge.Code, challenge.Body.String())
+	}
+	if got := b.request("GET", "/", nil, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("refresh lost pending verification")
+	}
+	if got := verify("111111"); got.Code != http.StatusUnprocessableEntity || strings.Contains(got.Body.String(), "111111") {
+		t.Fatal("incorrect code was accepted or echoed")
+	}
+	if got := verify("654321"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "horn-after-mfa") ||
+		strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("MFA success did not return inventory")
+	}
+	expire = true
+	if got := verify(""); got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("expired session did not request verification")
+	}
+	for range 3 {
+		if got := verify("111111"); got.Code != http.StatusUnprocessableEntity {
+			t.Fatal("unexpected verification response", got.Code)
+		}
+	}
+	if got := verify("111111"); got.Code != http.StatusTooManyRequests || got.Header().Get("Retry-After") != "60" {
+		t.Fatal("verification attempts were not bounded")
+	}
+	after, err := os.ReadFile(filepath.Join(b.cfg.DataDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("verification changed persisted settings")
+	}
+	for _, secret := range []string{"111111", "654321", "private-account-password", "private-mfa-session", "private-rejection-body"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatal("verification logs exposed private data")
+		}
 	}
 }
 

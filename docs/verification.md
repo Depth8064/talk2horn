@@ -1,5 +1,34 @@
 # Verification
 
+## UniFi Authenticator Sign-In: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), and Hugo 0.169.0:
+
+- `go test -race -count=1 ./internal/protect ./internal/web -run
+  'TestAuthenticator|TestLoginFailureGuidance|TestDiscoveryAndBoundedReauthentication|TestDiscoveryUI'`:
+  passed.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 28 browser tests, embedded-asset verification and 3 contract
+  structure checks.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+- Simulated HTTPS consoles cover the HTTP 499 challenge, six-digit validation,
+  rejected/current codes, challenge CSRF headers, successful discovery, expired
+  sessions, and no automatic replay of a consumed code.
+- Handler tests cover the verification UI, empty code fields, unchanged settings,
+  absence of codes/secrets in logs, and rejection of the sixth submission within
+  one minute. Browser tests simulate challenge/rate-limit fragments across
+  Chromium, Firefox, WebKit and mobile Chromium, including cleared code fields
+  and narrow-screen layout.
+
+No actual UniFi account, authenticator, Fabric-managed console or horn was
+accessed. Successful simulated challenges do not establish firmware/IdP policy
+compatibility. Federated redirects, push/passkey challenges and hosted OAuth
+are not implemented. This feature branch is not yet a published dev image.
+Workflow/container checks were not run locally; their configuration and
+dependencies are unchanged.
+
 ## Local Console Detection And Authentication Investigation: 2026-12-04
 
 Executed locally before merge on native Windows amd64 with Go 1.27.4, GCC,

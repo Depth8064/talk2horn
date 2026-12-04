@@ -59,9 +59,15 @@ Use a private cookie jar and bounded requests, reject redirects, and retry an
 authenticated 401/403 at most once after reauthentication. Never arm talkback
 or emit audio during discovery. Explain firmware/permission errors without
 returning console bodies or secrets.
-For a login HTTP 499, explain that an MFA challenge may be required and direct
-the operator to a dedicated local-only console account with Protect access.
-Do not retry that login automatically or imply interactive MFA is supported.
+For a login HTTP 499, request a current six-digit authenticator code in the
+authenticated UI. Support UniFi account/password login as well as local accounts
+where the console permits them. Submit the code only to the configured console;
+never persist it, echo it, log it, or replay a consumed code during refresh.
+Keep console sessions in memory. An expired session requiring MFA must visibly
+request a fresh code rather than report a working authenticated connection.
+Federated SSO, approval/push challenges, passkeys and API-key pairing are outside
+this flow. Restrict verification attempts using the existing bounded login
+limiter; five code submissions per minute is a proposed implementation default.
 
 ### WEB-005: Browser And Deployment Behavior
 
@@ -106,8 +112,12 @@ exist yet.
   talkback requests; one expired session is refreshed, persistent refusal stops.
 - Discovery accepts a valid document up to 4 MiB and rejects larger responses,
   including trailing data beyond the boundary.
-- A login HTTP 499 produces local-account/MFA guidance without exposing the
-  response body or credentials, retrying login, or attempting discovery.
+- A login HTTP 499 presents an empty authenticator-code field without exposing
+  the response body or credentials or retrying without operator input.
+- A valid code completes discovery; an invalid code is not echoed, the sixth
+  code attempt within one minute is rejected, and codes do not change settings.
+- Session expiry requests fresh verification without reusing a previously
+  submitted code; pending verification survives a page refresh, not a restart.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
@@ -132,6 +142,10 @@ unsettled cross-console paging/failure policy.
 Owner requested local-console detection on 2026-12-04 and chose API-key
 feasibility investigation before a new account/MFA flow. A UniFi-hosted OAuth
 flow and API-key-authorized live horn paging are not established capabilities.
+
+Subsequent owner clarification on 2026-12-04 selected UniFi email/password
+followed by an authenticator code. This supersedes local-account-only guidance;
+it is not approval of a hosted OAuth button or federated IdP authorization.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

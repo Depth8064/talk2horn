@@ -35,13 +35,16 @@ type Device struct {
 }
 
 type Client struct {
-	base     *url.URL
-	settings config.Protect
-	http     *http.Client
-	mu       sync.Mutex
-	loggedIn bool
-	csrf     string
+	base        *url.URL
+	settings    config.Protect
+	http        *http.Client
+	mu          sync.Mutex
+	loggedIn    bool
+	mfaRequired bool
+	csrf        string
 }
+
+var ErrMFARequired = errors.New("Protect sign-in requires a current six-digit authenticator code")
 
 func (d Device) SpeakerStatus() string {
 	if d.HasSpeaker == nil {
@@ -99,12 +102,13 @@ func NewClient(settings config.Protect) (*Client, error) {
 
 func (c *Client) Close() { c.http.CloseIdleConnections() }
 
-func (c *Client) login(ctx context.Context) error {
+func (c *Client) login(ctx context.Context, code string) error {
 	body, err := json.Marshal(struct {
 		Username   string `json:"username"`
 		Password   string `json:"password"`
 		RememberMe bool   `json:"rememberMe"`
-	}{c.settings.Username, c.settings.Password, true})
+		Token      string `json:"token,omitempty"`
+	}{c.settings.Username, c.settings.Password, true, code})
 	if err != nil {
 		return err
 	}
@@ -114,14 +118,23 @@ func (c *Client) login(ctx context.Context) error {
 	}
 	defer response.Body.Close()
 	if response.StatusCode == 499 {
-		return errors.New("Protect login returned HTTP 499: multi-factor authentication may be required; use a dedicated local-only console account with Protect access, not a cloud/MFA account")
+		c.mfaRequired = true
+		if code != "" {
+			return fmt.Errorf("%w; the code was not accepted, try a fresh code", ErrMFARequired)
+		}
+		return ErrMFARequired
 	}
 	if response.StatusCode != http.StatusOK {
+		if code != "" && (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) {
+			c.mfaRequired = true
+			return fmt.Errorf("%w; login was refused (HTTP %d), check the credentials and code", ErrMFARequired, response.StatusCode)
+		}
 		return fmt.Errorf("Protect login returned HTTP %d", response.StatusCode)
 	}
 	for _, cookie := range c.http.Jar.Cookies(c.base) {
 		if cookie.Name == "TOKEN" && cookie.Value != "" {
 			c.loggedIn = true
+			c.mfaRequired = false
 			return nil
 		}
 	}
@@ -159,17 +172,30 @@ func (c *Client) request(ctx context.Context, method, path string, body []byte) 
 }
 
 func (c *Client) Discover(ctx context.Context) ([]Device, error) {
+	return c.DiscoverWithMFA(ctx, "")
+}
+
+func (c *Client) DiscoverWithMFA(ctx context.Context, code string) ([]Device, error) {
+	if code != "" {
+		if len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' }) {
+			return nil, fmt.Errorf("%w; enter exactly six digits", ErrMFARequired)
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loggedIn {
-		if err := c.login(ctx); err != nil {
+		if c.mfaRequired && code == "" {
+			return nil, ErrMFARequired
+		}
+		if err := c.login(ctx, code); err != nil {
 			return nil, err
 		}
+		code = ""
 	}
 	devices, status, err := c.discover(ctx)
 	if status == http.StatusUnauthorized || status == http.StatusForbidden {
 		c.loggedIn = false
-		if err := c.login(ctx); err != nil {
+		if err := c.login(ctx, code); err != nil {
 			return nil, err
 		}
 		devices, _, err = c.discover(ctx)

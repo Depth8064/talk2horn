@@ -13,8 +13,9 @@ APP_COOKIE_SECURE=false make run
 # In another terminal:
 curl http://localhost:8080/healthz</code></pre>
 <p>Visit <code>http://localhost:8080/</code>, sign in as <code>admin</code>, and
-replace the initial password. Then save your Protect console address and local
-account credentials, and discover devices. Discovery is read-only and does not
+replace the initial password. Then save your Protect console address and UniFi
+or local account credentials, and discover devices. If prompted, enter a current
+six-digit authenticator code. Discovery is read-only and does not
 start playback. SIP, zones, and audio are not implemented yet.
 Stop the server with Ctrl+C. Native execution does not load .env automatically.</p>
 <h2>Protect account and login troubleshooting</h2>
@@ -29,15 +30,21 @@ for multicast. A Docker bridge may only discover its own container
 network; publishing a UDP port alone does not bridge LAN discovery. VLANs and
 other buildings normally require manual addresses. Do not expose discovery ports
 to the internet or weaken firewall isolation just to make discovery work.</p>
-<p>In your console's administrator/user settings (labels vary by UniFi OS version),
-create a dedicated account restricted to local access, with its own local username,
-password, and Protect permissions. Enter that local username in talk2horn, not your
-Ubiquiti cloud email. Keep MFA enabled on your normal administrator account;
-talk2horn does not support interactive MFA challenges.</p>
+<p>Use a UniFi account with a password and Protect permissions, or a dedicated
+local account if your console permits one. Save the credentials, then discover
+devices. If UniFi requires MFA, enter a fresh six-digit authenticator code and
+select <strong>Verify and discover</strong>. Keep MFA enabled; a separate
+local account is not required by this flow.</p>
 <p>HTTP 499 from <code>/api/auth/login</code> commonly indicates an MFA challenge
-on UniFi OS, rather than a network timeout. Check that the supplied credentials
-belong to the local-only account. If it persists with that account, record the
-console model, UniFi OS version, and Protect version for compatibility investigation.
+on UniFi OS, rather than a network timeout. Codes are sent only to the configured
+console and are never saved, logged, or returned in HTML. Verification is limited
+to five code submissions per minute. Console sessions are memory-only; a restart
+or expired session may require a new code. A verification warning means previous
+inventory is not proof of a currently authenticated connection.</p>
+<p>This supports authenticator-code challenges, not federated SAML/IdP redirects,
+push approvals, passkeys, or a UniFi-hosted OAuth consent flow. A Fabric-managed
+account still needs permission to use the console's password/authenticator API.
+If it is refused, record the console model, UniFi OS version, and Protect version.
 Do not share passwords, cookies, tokens, or unredacted login responses.</p>
 <p>A separate reachability/TLS error means no usable HTTP response was received.
 Check the console's local HTTPS address, routing/firewall access from the Docker
@@ -45,7 +52,7 @@ host and container network, and certificate trust. Disabling certificate verific
 does not fix authentication failures such as HTTP 499.</p>
 <p>This version saves one Protect connection. Supporting multiple independent
 consoles in one instance is a future requirement, not an available feature.
-API-key pairing is under investigation; this build still uses console-account
+API-key pairing is under investigation; this build uses password/authenticator
 authentication. Speaker inventory via an API key does not establish live horn
 streaming support.</p>
 <h2>Configuration</h2>
