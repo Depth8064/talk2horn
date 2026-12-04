@@ -46,21 +46,48 @@ changing either requires explicitly supplying a password. Save changes through
 a restricted temporary file, replacing the destination before updating memory.
 Protect credentials remain recoverable plaintext on disk: volume access and
 backups must be restricted. Run only one instance against a data directory.
+Keep an explicit save-only action. Save and sign in first persists the connection,
+then attempts password authentication; failure does not undo the saved settings.
 
 ### WEB-004: Read-Only Discovery
 
-Test authentication and inventory through the UI, not a required discovery CLI.
+Test authentication and inventory through separate UI actions, not a required CLI.
+Sign in from the connection panel before initial device discovery. Password and
+authenticator sign-in must not fetch inventory; discovery must not forward codes.
 Read `bootstrap.speakers`, `cameras`, and `chimes` when present. Distinguish an
 empty collection, absent capability metadata, and a failed request. Display
 device IDs, names, model/type, MAC, address, source collection and speaker flag.
 Inventory membership is not proof of horn playback support.
+By default hide only devices whose reported speaker flag is explicitly false.
+Retain unknown and true flags, regardless of collection, model or reported
+connection state. Offer Show all without discarding the full cached inventory.
+Preserve the chosen view through sign-in and discovery submissions. Distinguish
+an empty inventory from a nonempty inventory entirely hidden by the filter.
+Expose allowlisted per-device diagnostics: collection, model key, type, firmware,
+reported adoption/connection flags and state. Absent metadata remains unknown;
+do not expose raw bootstrap documents, account data, keys or session secrets.
+This filter is not a paging allowlist. Camera paging is outside the current scope.
+Prefer a nonblank reported device name; otherwise generate a clearly labeled
+model plus short-ID fallback without inventing a name from unverified fields.
+Offer an authenticated, read-only JSON diagnostics download and optional copy
+action using the last successful cached inventory, including filtered devices.
+Whitelist console model, Protect version, reported firmware and device
+capability metadata. Report whether a usable name exists, not the name itself.
+Omit device names/IDs/MACs/addresses, console names/addresses, account data and
+session secrets. Preserve unknown booleans as null and an empty device list as
+an array. Show the capture time; this is not a live connectivity check.
+Clear diagnostics with saved connection changes. Clipboard failure is visible,
+with a download alternative. Review sanitized metadata before sharing it.
 
 Use a private cookie jar and bounded requests, reject redirects, and retry an
 authenticated 401/403 at most once after reauthentication. Never arm talkback
 or emit audio during discovery. Explain firmware/permission errors without
 returning console bodies or secrets.
 For a login HTTP 499, request a current six-digit authenticator code in the
-authenticated UI. Support UniFi account/password login as well as local accounts
+connection sign-in UI, not the inventory form. Enhance the verification form as
+a labeled native modal dialog with focus, cancellation and visible errors;
+retain a usable ordinary form when JavaScript is unavailable. Support UniFi
+account/password login as well as local accounts
 where the console permits them. Submit the code only to the configured console;
 never persist it, echo it, log it, or replay a consumed code during refresh.
 Keep console sessions in memory. An expired session requiring MFA must visibly
@@ -120,8 +147,9 @@ exist yet.
   including trailing data beyond the boundary.
 - A login HTTP 499 presents an empty authenticator-code field without exposing
   the response body or credentials or retrying without operator input.
-- A valid code completes discovery; an invalid code is not echoed, the sixth
+- A valid code completes sign-in; an invalid code is not echoed, the sixth
   code attempt within one minute is rejected, and codes do not change settings.
+  Sign-in does not fetch inventory; a separate discovery follows it.
 - Session expiry requests fresh verification without reusing a previously
   submitted code; pending verification survives a page refresh, not a restart.
 - A verification form from before a connection save cannot send its code to the
@@ -132,6 +160,19 @@ exist yet.
   retries without exhausting the verification allowance.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
+- Sign-in and verification make only login requests. Initial discovery without
+  sign-in is rejected without contacting the console or submitting a code.
+- The authenticator dialog focuses its input, supports keyboard cancellation,
+  clears canceled/submitted codes in the enhanced UI and shows rejection/network
+  errors inside it.
+- False speaker flags are hidden by default; unknown/true remain visible.
+  Show all restores hidden devices without another console request. Diagnostic
+  output preserves unknown/false distinctions and never exposes raw secrets.
+- Missing/blank names get visibly generated model/short-ID labels, not guessed
+  upstream names. Authenticated downloads include all cached devices and omit
+  names/IDs/addresses/credentials; empty reports use an array, not null.
+- Copy failure shows a download alternative. Export does not contact the console,
+  and saving connection settings invalidates the cached report.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
 - Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
   not create repeated candidates. Socket errors and overlapping searches are visible.
@@ -158,6 +199,13 @@ flow and API-key-authorized live horn paging are not established capabilities.
 Subsequent owner clarification on 2026-12-04 selected UniFi email/password
 followed by an authenticator code. This supersedes local-account-only guidance;
 it is not approval of a hosted OAuth button or federated IdP authorization.
+
+Later on 2026-12-04 the owner requested verification during Protect login rather
+than discovery, preferably as a popup. The owner selected an incremental filter:
+hide explicit Speaker: No, retain unknowns, and inspect diagnostics before
+refining identification. A model allowlist is a possible later paging policy,
+not implemented here. Camera paging is not authorized in this scope; possible
+future camera support is conditional on resolving cross-device audio sync.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

@@ -1,5 +1,94 @@
 # Verification
 
+## PR #7 Clipboard Review Correction: 2026-12-04
+
+Copilot review identified that awaiting diagnostics before calling `writeText`
+loses Safari's clipboard user gesture. The click handler now calls `write`
+immediately with a promise-backed plain-text `ClipboardItem`.
+
+- `npm run test:e2e -- --grep "sanitized diagnostics"`: passed in all four
+  browser projects. The clipboard mock rejects writes after the fetch response
+  and reads the native ClipboardItem's resolved payload. An initial microtask
+  gesture mock failed because microtasks can run between event listeners; it was
+  replaced with the explicit response-order check.
+- `make check`: passed, including all 36 browser tests.
+- PR CI run `47408823319` passed on the preceding feature head, including native
+  platform and container checks. The review correction awaits fresh hosted CI.
+
+Real operator clipboard permission behavior remains untested. Download remains
+available when browser capabilities, permissions or transport prevent copying.
+
+## Device Labels And Sanitized Diagnostics: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), and Hugo 0.169.0:
+
+- `go test -race -count=1 ./internal/protect ./internal/web -run
+  'TestDeviceDisplayName|TestDiscoveryUI|TestTLSRedirectAndDocumentFailures'`:
+  passed focused label/handler checks.
+- `npm run test:e2e -- --grep "sanitized diagnostics"`: passed across all four
+  browser projects after correcting initial click-handler registration. The
+  initial run failed because that handler was incorrectly nested inside a
+  request-error handler.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 36 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+
+Fixtures verify generated labels for missing/blank names, authenticated
+read-only exports, all cached devices including hidden ones, null/false/true
+speaker flags, empty array output, connection-reset invalidation, and omission
+of names, IDs, MACs, addresses, account credentials and fixture keys. Download
+does not issue console requests. Browser tests simulate clipboard availability
+and HTTP failure; real clipboard permissions on the operator's deployment
+remain untested.
+
+The inspected public [uiprotect NVR model](https://github.com/uilibs/uiprotect/blob/main/src/uiprotect/data/nvr.py)
+identifies `version` as the Protect application version. Exported firmware
+remains explicitly "reported firmware", not verified UniFi OS version.
+Missing metadata stays unavailable; no speculative name-field aliases are used.
+No real account/console/horn was accessed. Workflow/container checks were not run
+locally because those surfaces and dependencies are unchanged. Both feature
+slices await PR validation and dev publication.
+
+## Protect Sign-In Dialog And Inventory Filter: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), and Hugo 0.169.0:
+
+- `go test -race -count=1 ./internal/web -run
+  'TestDiscoveryRejectsOverlapAndReplacedClientOutcomes|TestAuthenticatorVerificationUI'`:
+  passed after correcting the migrated in-flight fixture to block inventory
+  rather than the login branch. The first broader focused run failed that
+  fixture; the completed full suite passed.
+- `npm run test:e2e -- --grep "Protect sign-in"`: passed in all four browser
+  projects. An initial backward-tab expectation failed; the corrected regression
+  checks autofocus, forward keyboard navigation, Escape, reopening, in-dialog
+  errors, clearing canceled/submitted codes, and successful dialog removal.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 32 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+
+HTTPS fixtures verify sign-in does not read inventory, discovery does not perform
+initial sign-in or submit codes, and generation/concurrency/privacy protections
+remain effective. Filtering fixtures hide explicit false flags (even on a horn
+model), retain true/unknown flags, restore hidden devices from the cache, and
+distinguish fully filtered inventory from an empty response. Allowlisted
+diagnostics preserve missing/false distinctions and exclude a fixture key.
+Browser sign-in tests use synthetic responses; filter tests use actual local
+handler responses. Go handler tests inspect full-page verification markup;
+existing browser tests cover no-JavaScript settings forms, not a complete
+browser-driven no-JavaScript MFA lifecycle.
+
+The owner separately reported successful console login/discovery and supplied an
+inventory screenshot before this slice. That is operator-reported evidence, not
+an account/hardware check executed here. No real account, console or horn was
+accessed for this change. Paging, camera audio, model allowlists and cross-device
+audio sync remain unimplemented. Workflow/container checks were not run locally;
+their configuration and dependencies are unchanged. This feature slice is not
+yet the published dev image.
+
 ## UniFi Authenticator Sign-In: 2026-12-04
 
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0

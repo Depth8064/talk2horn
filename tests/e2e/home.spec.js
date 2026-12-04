@@ -89,53 +89,153 @@ test('console search preserves unsaved fields and selection does not save', asyn
   await expect(page.getByLabel('Console address')).not.toHaveValue('https://192.168.10.5');
 });
 
-test('MFA challenge and rate-limit fragments clear codes and remain usable', async ({ page }) => {
+test('Protect sign-in prompts in a keyboard-accessible MFA dialog and clears submitted codes', async ({ page }) => {
   await page.goto('/');
-  await fillConnection(page);
-  await page.getByRole('button', { name: 'Save connection' }).click();
-  await expect(page.getByRole('status')).toContainText('Connection saved.');
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
-  const generation = await page.locator('input[name="connection_generation"]').inputValue();
-  let requests = 0;
+  const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
+  const fragment = message => `
+    <form action="/protect/sign-in" method="post" hx-post="/protect/sign-in" hx-target="#workspace">
+      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="connection_generation" value="${generation}">
+      <button type="submit">Enter authenticator code</button>
+    </form>
+    <dialog id="protect-mfa-dialog" class="mfa-dialog" open aria-labelledby="mfa-heading">
+      <h2 id="mfa-heading">Verify Protect sign-in</h2>
+      <div role="alert">${message}</div><p data-request-error role="alert" hidden></p>
+      <form action="/protect/sign-in" method="post" hx-post="/protect/sign-in" hx-target="#workspace">
+        <input type="hidden" name="csrf" value="${csrf}">
+        <input type="hidden" name="connection_generation" value="${generation}">
+        <label for="mfa-code">Authenticator code</label>
+        <input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus>
+        <button type="submit">Verify and sign in</button>
+      </form>
+      <form method="dialog"><button type="submit">Cancel</button></form>
+    </dialog><p id="request-error" role="alert" hidden></p>`;
+  let discoveries = 0;
   await page.route('**/protect/discover', async route => {
+    discoveries++;
+    await route.abort();
+  });
+  await page.route('**/settings/protect', async route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(form.get('sign_in')).toBe('true');
+    expect(form.get('csrf')).toBe(csrf);
+    await route.fulfill({ status: 422, contentType: 'text/html', body: fragment('Enter a current code.') });
+  });
+  let requests = 0;
+  await page.route('**/protect/sign-in', async route => {
     const form = new URLSearchParams(route.request().postData());
     expect(form.get('csrf')).toBe(csrf);
     expect(form.get('connection_generation')).toBe(generation);
-    if (requests > 0) expect(form.get('mfa_code')).toBe('654321');
+    if (!form.has('mfa_code')) {
+      await route.fulfill({ status: 422, contentType: 'text/html', body: fragment('Enter a current code.') });
+      return;
+    }
+    expect(form.get('mfa_code')).toBe('654321');
+    requests++;
     if (requests === 2) {
-      requests++;
       await route.abort('failed');
       return;
     }
     await route.fulfill({
-      status: requests++ === 0 ? 422 : 429,
+      status: requests === 1 ? 429 : 200,
       contentType: 'text/html',
-      body: `<div class="panel-heading"><h2>Protect devices</h2>
-        <form action="/protect/discover" method="post" hx-post="/protect/discover" hx-target="#workspace">
-          <input type="hidden" name="csrf" value="${csrf}">
-          <input type="hidden" name="connection_generation" value="${generation}">
-          <label for="mfa-code">Authenticator code</label>
-          <input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-          <button type="submit">Verify and discover</button>
-        </form></div><div role="alert">${requests === 1 ? 'Enter a current code.' : 'Too many verification attempts.'}</div>
-        <p id="request-error" role="alert" hidden></p>`,
+      body: requests === 1 ? fragment('Too many verification attempts.') : '<p role="status">Signed in to Protect.</p>',
     });
   });
-  await page.getByRole('button', { name: 'Discover devices' }).click();
-  await expect(page.getByLabel('Authenticator code')).toBeVisible();
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save and sign in' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Verify Protect sign-in' });
+  await expect(dialog).toBeVisible();
+  await expect(page.locator('#protect-mfa-dialog:modal')).toBeVisible();
+  await expect(page.getByLabel('Authenticator code')).toBeFocused();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Verify and sign in' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
   await page.getByLabel('Authenticator code').fill('654321');
-  await page.getByRole('button', { name: 'Verify and discover' }).click();
-  await expect(page.getByRole('alert')).toContainText('Too many verification attempts.');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel('Authenticator code')).toHaveValue('');
+  await page.getByRole('button', { name: 'Enter authenticator code' }).click();
+  await expect(dialog).toBeVisible();
+  await page.getByLabel('Authenticator code').fill('654321');
+  await dialog.getByRole('button', { name: 'Verify and sign in' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Too many verification attempts.');
   await expect(page.getByLabel('Authenticator code')).toHaveValue('');
   expect(await page.content()).not.toContain('654321');
-  const failed = page.waitForEvent('requestfailed', request => request.url().endsWith('/protect/discover'));
+  const failed = page.waitForEvent('requestfailed', request => request.url().endsWith('/protect/sign-in'));
   await page.getByLabel('Authenticator code').fill('654321');
-  await page.getByRole('button', { name: 'Verify and discover' }).click();
+  await dialog.getByRole('button', { name: 'Verify and sign in' }).click();
   await failed;
-  await expect(page.locator('#request-error')).toContainText('Unable to complete');
+  await expect(dialog.locator('[data-request-error]')).toContainText('Unable to complete');
   await expect(page.getByLabel('Authenticator code')).toHaveValue('');
   expect(await page.content()).not.toContain('654321');
+  await page.getByLabel('Authenticator code').fill('654321');
+  await dialog.getByRole('button', { name: 'Verify and sign in' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('status')).toContainText('Signed in to Protect');
+  expect(discoveries).toBe(0);
+});
+
+test('inventory filter is server-driven and survives workspace updates', async ({ page }) => {
+  await page.goto('/');
+  const filter = page.getByRole('checkbox', { name: 'Show all devices' });
+  await filter.check();
+  await page.getByRole('button', { name: 'Apply filter' }).click();
+  await expect(filter).toBeChecked();
+  await expect(page.locator('form[action="/settings/protect"] input[name="devices"]')).toHaveValue('all');
+  await filter.uncheck();
+  await page.getByRole('button', { name: 'Apply filter' }).click();
+  await expect(filter).not.toBeChecked();
+  await expect(page.locator('form[action="/settings/protect"] input[name="devices"]')).toHaveCount(0);
+});
+
+test('sanitized diagnostics copy handles clipboard and request failures', async ({ page, baseURL }) => {
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let requestPending = false;
+    window.fetch = (...args) => {
+      requestPending = true;
+      return fetch(...args).finally(() => { requestPending = false; });
+    };
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        write: async items => {
+          if (!requestPending) throw new Error('Clipboard write must precede the fetch response');
+          const data = await items[0].getType('text/plain');
+          window.copiedDiagnostics = await data.text();
+        },
+      },
+    });
+  });
+  await page.route(new URL('/', baseURL).href, route => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html><head><script src="/static/app.js" defer></script></head><body>
+      <button data-copy-diagnostics="/protect/diagnostics">Copy sanitized diagnostics</button>
+      <a href="/protect/diagnostics" download="talk2horn-diagnostics.json">Download diagnostics</a>
+      <p data-diagnostics-status role="status" hidden></p></body></html>`,
+  }));
+  const report = { report_version: 1, console: { protect_version: '7.4.114' }, devices: [] };
+  let requests = 0;
+  await page.route('**/protect/diagnostics', route => route.fulfill({
+    status: ++requests === 2 ? 503 : 200,
+    contentType: 'application/json',
+    body: JSON.stringify(report),
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('status')).toContainText('diagnostics copied');
+  expect(JSON.parse(await page.evaluate(() => window.copiedDiagnostics))).toEqual(report);
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('alert')).toContainText('Use Download diagnostics');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('alert')).toContainText('clipboard access may require HTTPS');
+  expect(requests).toBe(2);
+  await expect(page.getByRole('link', { name: 'Download diagnostics' })).toHaveAttribute('href', '/protect/diagnostics');
 });
 
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {

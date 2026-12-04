@@ -20,15 +20,18 @@ import (
 )
 
 type Device struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	ModelKey     string `json:"modelKey"`
-	MAC          string `json:"mac"`
-	Host         string `json:"host"`
-	State        string `json:"state"`
-	HasSpeaker   *bool  `json:"-"`
-	FeatureFlags struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Type            string `json:"type"`
+	ModelKey        string `json:"modelKey"`
+	MAC             string `json:"mac"`
+	Host            string `json:"host"`
+	State           string `json:"state"`
+	FirmwareVersion string `json:"firmwareVersion"`
+	IsAdopted       *bool  `json:"isAdopted"`
+	IsConnected     *bool  `json:"isConnected"`
+	HasSpeaker      *bool  `json:"-"`
+	FeatureFlags    struct {
 		HasSpeaker *bool `json:"hasSpeaker"`
 	} `json:"featureFlags"`
 	Resource string `json:"-"`
@@ -42,15 +45,55 @@ type Client struct {
 	loggedIn    bool
 	mfaRequired bool
 	csrf        string
+	consoleInfo ConsoleInfo
+}
+
+type ConsoleInfo struct {
+	Model                   string `json:"model"`
+	ProtectVersion          string `json:"protect_version"`
+	ReportedFirmwareVersion string `json:"reported_firmware_version"`
 }
 
 var ErrMFARequired = errors.New("Protect sign-in requires a current six-digit authenticator code")
 
+func (d Device) ReportedName() string { return strings.TrimSpace(d.Name) }
+
+func (d Device) DisplayName() string {
+	if name := d.ReportedName(); name != "" {
+		return name
+	}
+	model := strings.TrimSpace(d.Type)
+	if model == "" {
+		model = strings.TrimSpace(d.ModelKey)
+	}
+	if model == "" {
+		model = "Device"
+	}
+	id := []rune(d.ID)
+	if len(id) > 6 {
+		id = id[len(id)-6:]
+	}
+	return model + " (" + string(id) + ")"
+}
+
+func (c *Client) ConsoleInfo() ConsoleInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.consoleInfo
+}
+
 func (d Device) SpeakerStatus() string {
-	if d.HasSpeaker == nil {
+	return reportedBool(d.HasSpeaker)
+}
+
+func (d Device) AdoptionStatus() string   { return reportedBool(d.IsAdopted) }
+func (d Device) ConnectionStatus() string { return reportedBool(d.IsConnected) }
+
+func reportedBool(value *bool) string {
+	if value == nil {
 		return "Unknown"
 	}
-	if *d.HasSpeaker {
+	if *value {
 		return "Yes"
 	}
 	return "No"
@@ -181,19 +224,46 @@ func (c *Client) MFARequired() bool {
 	return c.mfaRequired
 }
 
+func (c *Client) Authenticated() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loggedIn
+}
+
+func validateCode(code string) error {
+	if code != "" && (len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' })) {
+		return fmt.Errorf("%w; enter exactly six digits", ErrMFARequired)
+	}
+	return nil
+}
+
+func (c *Client) SignIn(ctx context.Context, code string) error {
+	if err := validateCode(code); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.signIn(ctx, code)
+}
+
+func (c *Client) signIn(ctx context.Context, code string) error {
+	if c.loggedIn {
+		return nil
+	}
+	if c.mfaRequired && code == "" {
+		return ErrMFARequired
+	}
+	return c.login(ctx, code)
+}
+
 func (c *Client) DiscoverWithMFA(ctx context.Context, code string) ([]Device, error) {
-	if code != "" {
-		if len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' }) {
-			return nil, fmt.Errorf("%w; enter exactly six digits", ErrMFARequired)
-		}
+	if err := validateCode(code); err != nil {
+		return nil, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loggedIn {
-		if c.mfaRequired && code == "" {
-			return nil, ErrMFARequired
-		}
-		if err := c.login(ctx, code); err != nil {
+		if err := c.signIn(ctx, code); err != nil {
 			return nil, err
 		}
 		code = ""
@@ -263,6 +333,26 @@ func (c *Client) discover(ctx context.Context) ([]Device, int, error) {
 	if collections == 0 {
 		return nil, 0, errors.New("Protect returned no supported device collections; check permissions and firmware compatibility")
 	}
+	var nvr struct {
+		MarketName      string `json:"marketName"`
+		Type            string `json:"type"`
+		ModelKey        string `json:"modelKey"`
+		Version         string `json:"version"`
+		FirmwareVersion string `json:"firmwareVersion"`
+	}
+	if raw, ok := data["nvr"]; ok {
+		if err := json.Unmarshal(raw, &nvr); err != nil {
+			return nil, 0, errors.New("Protect returned invalid console metadata")
+		}
+	}
+	model := nvr.MarketName
+	if model == "" {
+		model = nvr.Type
+	}
+	if model == "" {
+		model = nvr.ModelKey
+	}
+	c.consoleInfo = ConsoleInfo{Model: model, ProtectVersion: nvr.Version, ReportedFirmwareVersion: nvr.FirmwareVersion}
 	sort.Slice(devices, func(i, j int) bool {
 		if devices[i].Name == devices[j].Name {
 			return devices[i].ID < devices[j].ID

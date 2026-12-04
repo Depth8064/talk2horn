@@ -14,6 +14,22 @@ import (
 	"github.com/Depth8064/talk2horn/internal/config"
 )
 
+func TestDeviceDisplayName(t *testing.T) {
+	for _, test := range []struct {
+		device Device
+		want   string
+	}{
+		{Device{ID: "abcdef123456", Name: "  Warehouse horn  ", Type: "AI Horn Speaker"}, "Warehouse horn"},
+		{Device{ID: "abcdef123456", Name: " \t", Type: "AI Horn Speaker"}, "AI Horn Speaker (123456)"},
+		{Device{ID: "short", ModelKey: "speaker"}, "speaker (short)"},
+		{Device{ID: "12345678"}, "Device (345678)"},
+	} {
+		if got := test.device.DisplayName(); got != test.want {
+			t.Fatalf("label = %q, want %q", got, test.want)
+		}
+	}
+}
+
 func TestDiscoveryAndBoundedReauthentication(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
 		t.Run(map[bool]string{false: "expired cookie", true: "permission denied"}[persistent], func(t *testing.T) {
@@ -219,7 +235,7 @@ func TestAuthenticatorCodeIsNotReplayedDuringRefresh(t *testing.T) {
 }
 
 func TestTLSRedirectAndDocumentFailures(t *testing.T) {
-	for _, body := range []string{`{"speakers":[]}`, `{"speakers":null}`, `{"speakers":[{}]}`, `{}`, `{"speakers":[]} {}`} {
+	for _, body := range []string{`{"speakers":[]}`, `{"speakers":[],"nvr":null}`, `{"speakers":[],"nvr":{"version":123}}`, `{"speakers":null}`, `{"speakers":[{}]}`, `{}`, `{"speakers":[]} {}`} {
 		t.Run(body, func(t *testing.T) {
 			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/auth/login" {
@@ -245,7 +261,7 @@ func TestTLSRedirectAndDocumentFailures(t *testing.T) {
 			}
 			defer client.Close()
 			_, err = client.Discover(context.Background())
-			if (err == nil) != (body == `{"speakers":[]}`) {
+			if (err == nil) != (body == `{"speakers":[]}` || body == `{"speakers":[],"nvr":null}`) {
 				t.Fatalf("document error %v", err)
 			}
 		})
