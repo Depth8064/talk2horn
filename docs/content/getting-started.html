@@ -17,6 +17,36 @@ replace the initial password. Then save your Protect console address and local
 account credentials, and discover devices. Discovery is read-only and does not
 start playback. SIP, zones, and audio are not implemented yet.
 Stop the server with Ctrl+C. Native execution does not load .env automatically.</p>
+<h2>Protect account and login troubleshooting</h2>
+<p>Use <strong>Find local consoles</strong> to send a short UniFi UDP discovery
+request from the talk2horn server. Select a candidate to populate its address,
+then enter credentials and save. Discovery does not log in, send credentials,
+or play audio. Results are unverified candidates; unsupported or silent models
+may not appear.</p>
+<p>The search uses IPv4 UDP port 10001, local subnet broadcasts and the UniFi
+discovery multicast group. A Docker bridge may only discover its own container
+network; publishing a UDP port alone does not bridge LAN discovery. VLANs and
+other buildings normally require manual addresses. Do not expose discovery ports
+to the internet or weaken firewall isolation just to make discovery work.</p>
+<p>In your console's administrator/user settings (labels vary by UniFi OS version),
+create a dedicated account restricted to local access, with its own local username,
+password, and Protect permissions. Enter that local username in talk2horn, not your
+Ubiquiti cloud email. Keep MFA enabled on your normal administrator account;
+talk2horn does not support interactive MFA challenges.</p>
+<p>HTTP 499 from <code>/api/auth/login</code> commonly indicates an MFA challenge
+on UniFi OS, rather than a network timeout. Check that the supplied credentials
+belong to the local-only account. If it persists with that account, record the
+console model, UniFi OS version, and Protect version for compatibility investigation.
+Do not share passwords, cookies, tokens, or unredacted login responses.</p>
+<p>A separate reachability/TLS error means no usable HTTP response was received.
+Check the console's local HTTPS address, routing/firewall access from the Docker
+host and container network, and certificate trust. Disabling certificate verification
+does not fix authentication failures such as HTTP 499.</p>
+<p>This version saves one Protect connection. Supporting multiple independent
+consoles in one instance is a future requirement, not an available feature.
+API-key pairing is under investigation; this build still uses console-account
+authentication. Speaker inventory via an API key does not establish live horn
+streaming support.</p>
 <h2>Configuration</h2>
 <p>The native binary reads exported environment variables, not dotenv files.</p>
 <table>

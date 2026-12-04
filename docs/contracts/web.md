@@ -59,12 +59,28 @@ Use a private cookie jar and bounded requests, reject redirects, and retry an
 authenticated 401/403 at most once after reauthentication. Never arm talkback
 or emit audio during discovery. Explain firmware/permission errors without
 returning console bodies or secrets.
+For a login HTTP 499, explain that an MFA challenge may be required and direct
+the operator to a dedicated local-only console account with Protect access.
+Do not retry that login automatically or imply interactive MFA is supported.
 
 ### WEB-005: Browser And Deployment Behavior
 
 Retain escaped templates, local assets, CSP, keyboard support, mobile layout,
 visible errors, and a usable no-JavaScript form path. Never imply paging works
 in this slice. Provide durable writable data under a read-only container root.
+
+### WEB-006: Local Console Detection
+
+Offer an authenticated, CSRF-protected, user-triggered local console search.
+Use bounded UniFi UDP discovery, not automatic subnet/port scanning. Present
+untrusted replies as escaped candidate consoles, not verified Protect access.
+Selecting an address populates the form without saving it or sending credentials.
+Preserve manual entry. Explain that discovery runs from the server network and
+may miss devices across Docker bridges, VLANs, or different locations.
+
+Implementation bounds proposed for review: approximately three seconds, one
+search at a time, at most 1,024 replies and 128 results. Surface socket errors
+and incomplete results rather than reporting them as an empty successful scan.
 
 ## Dependencies
 
@@ -88,8 +104,15 @@ exist yet.
   talkback requests; one expired session is refreshed, persistent refusal stops.
 - Discovery accepts a valid document up to 4 MiB and rejects larger responses,
   including trailing data beyond the boundary.
+- A login HTTP 499 produces local-account/MFA guidance without exposing the
+  response body or credentials, retrying login, or attempting discovery.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
+- Console search requires a replaced bootstrap password, authentication and CSRF.
+- Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
+  not create repeated candidates. Socket errors and overlapping searches are visible.
+- Searching does not clear unsaved credentials in the enhanced form; selecting a
+  candidate explicitly reloads the form and does not persist or authenticate it.
 
 ## Decisions
 
@@ -97,6 +120,16 @@ Explicit owner choices: web UI from the start, not CLI-first; built-in single
 administrator login; environment/.env bootstrap with forced first replacement.
 Docker-first FFmpeg packaging was separately chosen for later audio work.
 These supersede the earlier CLI-first/no-new-UI proposals.
+
+Owner requirement recorded 2026-12-04: one instance must eventually integrate
+multiple independent Protect consoles. Testing may initially use one console.
+The current slice stores one connection; multi-console configuration, migration,
+and management are not implemented. This requirement does not approve an
+unsettled cross-console paging/failure policy.
+
+Owner requested local-console detection on 2026-12-04 and chose API-key
+feasibility investigation before a new account/MFA flow. A UniFi-hosted OAuth
+flow and API-key-authorized live horn paging are not established capabilities.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

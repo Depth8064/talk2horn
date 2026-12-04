@@ -1,6 +1,9 @@
 package web
 
 import (
+	"context"
+	"errors"
+	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,7 +13,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
+	"github.com/Depth8064/talk2horn/internal/protect"
 )
 
 const initialPassword = "bootstrap-test-password"
@@ -103,7 +108,7 @@ func TestBootstrapAndRestart(t *testing.T) {
 	}, nil); got.Code != 422 {
 		t.Fatal("bootstrap password reused as replacement")
 	}
-	for _, path := range []string{"/", "/settings/protect", "/protect/discover"} {
+	for _, path := range []string{"/", "/settings/protect", "/protect/discover", "/protect/find-consoles"} {
 		method := "GET"
 		if path != "/" {
 			method = "POST"
@@ -227,6 +232,68 @@ func TestDiscoveryUI(t *testing.T) {
 		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "<dd>No</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestConsoleSearchAndSelection(t *testing.T) {
+	b := newBrowser(t)
+	if got := b.request("POST", "/protect/find-consoles", nil, nil); got.Header().Get("Location") != "/login" {
+		t.Fatal("console discovery available without authentication")
+	}
+	b.unlock()
+	if got := b.request("POST", "/protect/find-consoles", nil, nil); got.Code != http.StatusForbidden {
+		t.Fatal("console discovery accepted without CSRF")
+	}
+	got := b.request("GET", "/?console=192.168.10.5", nil, nil)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `value="https://192.168.10.5"`) ||
+		!strings.Contains(got.Body.String(), "not saved or contacted") {
+		t.Fatal("selection did not populate connection form")
+	}
+	if got := b.request("GET", "/", nil, nil); strings.Contains(got.Body.String(), "https://192.168.10.5") {
+		t.Fatal("selection persisted connection without confirmation")
+	}
+	for _, address := range []string{"127.0.0.1", "224.0.0.1", "https://attacker.invalid", "not-an-address"} {
+		if got := b.request("GET", "/?console="+url.QueryEscape(address), nil, nil); got.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("accepted invalid selected address %q", address)
+		}
+	}
+	store, err := config.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages, err := template.ParseFS(content, "templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{
+		store: store, pages: pages, logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		searchSlots: make(chan struct{}, 1),
+		findConsoles: func(context.Context) ([]protect.Console, error) {
+			return []protect.Console{{Address: "192.168.10.5", Name: "<script>console</script>", Model: "UNVR-Pro"}}, nil
+		},
+	}
+	request := httptest.NewRequest("POST", "http://example.test/protect/find-consoles", nil)
+	request.Header.Set("HX-Request", "true")
+	response := httptest.NewRecorder()
+	s.searchConsoles(response, request, auth.Session{})
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "/?console=192.168.10.5") ||
+		strings.Contains(response.Body.String(), "<script>") || !strings.Contains(response.Body.String(), "&lt;script&gt;") ||
+		strings.Contains(response.Body.String(), `id="workspace"`) {
+		t.Fatal("unsafe or incorrect console search fragment", response.Body.String())
+	}
+	s.findConsoles = func(context.Context) ([]protect.Console, error) {
+		return nil, errors.New("test socket failure")
+	}
+	response = httptest.NewRecorder()
+	s.searchConsoles(response, request, auth.Session{})
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "test socket failure") {
+		t.Fatal("discovery error hidden")
+	}
+	s.searchSlots <- struct{}{}
+	response = httptest.NewRecorder()
+	s.searchConsoles(response, request, auth.Session{})
+	if response.Code != http.StatusUnprocessableEntity || !strings.Contains(response.Body.String(), "already running") {
+		t.Fatal("concurrent discovery was not rejected")
 	}
 }
 

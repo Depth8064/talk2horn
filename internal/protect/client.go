@@ -113,6 +113,9 @@ func (c *Client) login(ctx context.Context) error {
 		return err
 	}
 	defer response.Body.Close()
+	if response.StatusCode == 499 {
+		return errors.New("Protect login returned HTTP 499: multi-factor authentication may be required; use a dedicated local-only console account with Protect access, not a cloud/MFA account")
+	}
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("Protect login returned HTTP %d", response.StatusCode)
 	}

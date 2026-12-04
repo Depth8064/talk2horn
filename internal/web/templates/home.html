@@ -4,7 +4,7 @@
 {{end}}
 
 {{define "workspace"}}
-{{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+{{if and .Error (not .ConsoleSearch)}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
 {{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
 <div class="summary-grid">
   <section class="summary"><p class="eyebrow">PROTECT CONSOLE</p><strong>{{if .SavedHost}}{{.SavedHost}}{{else}}Not configured{{end}}</strong><span>{{if .Discovered}}Inventory loaded{{else if .SavedHost}}Saved · not verified{{else}}Add your console below{{end}}</span></section>
@@ -13,7 +13,13 @@
 </div>
 <section class="panel" aria-labelledby="connection-heading">
   <div class="panel-heading"><div><p class="eyebrow">01 / CONNECTION</p><h2 id="connection-heading">UniFi Protect</h2></div><span class="badge subtle">Local access</span></div>
-  <p class="muted">Use a dedicated local Protect account. Saved passwords stay on this server and are never sent back to your browser.</p>
+  <p class="muted">This version uses a local console account with Protect access; cloud/MFA sign-in and API-key pairing are not implemented yet. Saved passwords stay on this server and are never sent back to your browser.</p>
+  <form action="/protect/find-consoles" method="post" hx-post="/protect/find-consoles" hx-target="#console-search" hx-swap="outerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="secondary" type="submit">Find local consoles</button>
+  </form>
+  <p class="muted">Searches for about 3 seconds from the server's network, not your browser. Docker bridges, VLANs, and other buildings can hide consoles. Manual entry remains available.</p>
+  {{template "console-search" .}}
   <form action="/settings/protect" method="post" hx-post="/settings/protect" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <div class="form-grid">
@@ -44,4 +50,15 @@
   {{else}}<div class="empty"><span class="empty-mark" aria-hidden="true">↗</span><h3>Your devices will appear here</h3><p>Save a connection, then discover your Protect inventory.</p></div>{{end}}
 </section>
 <p id="request-error" class="notice error" role="alert" hidden></p>
+{{end}}
+
+{{define "console-search"}}
+<div id="console-search" aria-live="polite">
+  {{if .ConsoleSearch}}
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+  {{if .Consoles}}<p>Possible consoles (Protect access is not verified). Choosing an address reloads the form without saving or sending credentials.</p>
+  <ul>{{range .Consoles}}<li>{{if .Name}}{{.Name}}{{else}}Unnamed console{{end}} &middot; {{.Model}} &middot; <code>{{.Address}}</code> &mdash; <a href="/?console={{.Address}}">Use {{.Address}}</a></li>{{end}}</ul>
+  {{else if not .Error}}<p>No consoles replied. This does not mean none exist. Check the server's network and discovery/firewall settings, or enter the address manually.</p>{{end}}
+  {{end}}
+</div>
 {{end}}

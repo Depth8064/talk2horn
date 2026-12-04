@@ -1,5 +1,33 @@
 # Verification
 
+## Local Console Detection And Authentication Investigation: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4, GCC, Node 26.7.0,
+and Hugo 0.169.0. Node 24 remains the declared/CI toolchain, not this run.
+
+- `go test -race ./internal/protect ./internal/web`: passed.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 24 browser tests, embedded-asset verification and 3 contract
+  structure checks.
+- `make docs`: passed.
+- Protocol fixtures cover candidate models, untrusted names, malformed lengths,
+  unknown fields, and invalid sources. A loopback-only UDP simulation checks
+  the probe and rejection of non-LAN sources; it is not a real console test.
+- Browser tests simulate the discovery response and verify htmx field
+  preservation, explicit address selection and non-persistence. Go handler tests
+  cover authentication/CSRF, escaped candidate names, visible socket errors and
+  rejection of overlapping searches.
+- Official Protect v7.4.114 OpenAPI/endpoint documentation was inspected for
+  key authorization and speaker/talkback coverage. Source findings and limits
+  are recorded in [the implementation plan](implementation-plan.md).
+
+No LAN discovery probe was sent from this shared development machine; tests
+used only loopback or synthetic data. No actual console, API key, MFA flow, horn,
+or physical audio was tested. Multi-console management and API-key pairing are
+not implemented. Workflow/security/container checks were not run for this slice;
+workflow, dependency, packaging and container configuration were not changed.
+No new image has been published for this slice.
+
 ## talk2horn Web Setup: 2026-12-02
 
 Executed locally on native Windows amd64 with Go 1.27.4, GCC, Node 26.7.0,
