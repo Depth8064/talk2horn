@@ -118,7 +118,7 @@ func TestBootstrapAndRestart(t *testing.T) {
 	}, nil); got.Code != 422 {
 		t.Fatal("bootstrap password reused as replacement")
 	}
-	for _, path := range []string{"/", "/settings/protect", "/protect/discover", "/protect/find-consoles"} {
+	for _, path := range []string{"/", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles"} {
 		method := "GET"
 		if path != "/" {
 			method = "POST"
@@ -219,14 +219,22 @@ func TestProtectPersistenceAndSecretBoundary(t *testing.T) {
 }
 
 func TestDiscoveryUI(t *testing.T) {
+	var logins, inventories atomic.Int32
+	var allNo atomic.Bool
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/auth/login":
+			logins.Add(1)
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
 			w.WriteHeader(200)
 		case "/proxy/protect/api/bootstrap":
+			inventories.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			io.WriteString(w, `{"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"UP-Horn","featureFlags":{"hasSpeaker":false}}]}`)
+			if allNo.Load() {
+				io.WriteString(w, `{"speakers":[{"id":"explicit-no-horn","type":"AI Horn Speaker","featureFlags":{"hasSpeaker":false}}]}`)
+				return
+			}
+			io.WriteString(w, `{"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":false,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -237,11 +245,42 @@ func TestDiscoveryUI(t *testing.T) {
 	b.unlock()
 	token := csrf(t, b.request("GET", "/", nil, nil))
 	saved := b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
-	got := b.request("POST", "/protect/discover", url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}, nil)
+	form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+	if got := b.request("POST", "/protect/discover", form, nil); got.Code != 422 || logins.Load() != 0 || inventories.Load() != 0 {
+		t.Fatal("discovery performed initial sign-in")
+	}
+	if got := b.request("POST", "/protect/sign-in", nil, nil); got.Code != http.StatusForbidden {
+		t.Fatal("Protect sign-in accepted without CSRF")
+	}
+	if got := b.request("POST", "/protect/sign-in", form, nil); got.Code != 200 || logins.Load() != 1 || inventories.Load() != 0 {
+		t.Fatal("sign-in failed or fetched inventory")
+	}
+	got := b.request("POST", "/protect/discover", form, nil)
 	if got.Code != 200 || !strings.Contains(got.Body.String(), "horn-id") || !strings.Contains(got.Body.String(), "&lt;img") ||
-		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "<dd>No</dd>") ||
-		strings.Contains(got.Body.String(), "private-session") {
+		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "Showing 3 of 4") ||
+		strings.Contains(got.Body.String(), "camera-no") || !strings.Contains(got.Body.String(), "camera-yes") ||
+		!strings.Contains(got.Body.String(), "unknown-chime") || !strings.Contains(got.Body.String(), "1.2.3") ||
+		!strings.Contains(got.Body.String(), "<dd>speaker</dd>") || !strings.Contains(got.Body.String(), "<dt>Adopted</dt><dd>No</dd>") ||
+		!strings.Contains(got.Body.String(), "<dt>Connected flag</dt><dd>Yes</dd>") ||
+		strings.Contains(got.Body.String(), "private-session") || strings.Contains(got.Body.String(), "private-diagnostic-secret") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
+	}
+	all := b.request("GET", "/?devices=all", nil, nil)
+	if !strings.Contains(all.Body.String(), "camera-no") || !strings.Contains(all.Body.String(), "Showing 4 of 4") {
+		t.Fatal("Show all lost hidden devices")
+	}
+	if got := b.request("GET", "/", nil, nil); strings.Contains(got.Body.String(), "camera-no") || !strings.Contains(got.Body.String(), "horn-id") {
+		t.Fatal("filter changed the cached inventory or hid unknown speakers")
+	}
+	form.Set("devices", "all")
+	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), "camera-no") {
+		t.Fatal("inventory refresh lost the selected filter")
+	}
+	allNo.Store(true)
+	form.Del("devices")
+	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), "All reported devices are hidden") ||
+		!strings.Contains(got.Body.String(), "Showing 0 of 1") || strings.Contains(got.Body.String(), "explicit-no-horn") {
+		t.Fatal("an explicit No was overridden by model or presented as empty inventory")
 	}
 }
 
@@ -285,6 +324,7 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	saved := b.request("POST", "/settings/protect", url.Values{
 		"csrf": {token}, "host": {console.URL}, "username": {"account@example.test"},
 		"password": {"private-account-password"}, "insecure_tls": {"on"},
+		"sign_in": {"true"}, "mfa_code": {"654321"},
 	}, nil)
 	before, err := os.ReadFile(filepath.Join(b.cfg.DataDir, "config.yaml"))
 	if err != nil {
@@ -292,11 +332,11 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	}
 	headers := map[string]string{"HX-Request": "true"}
 	verify := func(code string) *httptest.ResponseRecorder {
-		return b.request("POST", "/protect/discover", url.Values{
+		return b.request("POST", "/protect/sign-in", url.Values{
 			"csrf": {token}, "mfa_code": {code}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
 		}, headers)
 	}
-	challenge := verify("")
+	challenge := saved
 	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
 		t.Fatal("MFA challenge not presented", challenge.Code, challenge.Body.String())
 	}
@@ -306,12 +346,21 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	if got := verify("111111"); got.Code != http.StatusUnprocessableEntity || strings.Contains(got.Body.String(), "111111") {
 		t.Fatal("incorrect code was accepted or echoed")
 	}
-	if got := verify("654321"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "horn-after-mfa") ||
+	if got := verify("654321"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "Signed in to Protect") ||
+		strings.Contains(got.Body.String(), "horn-after-mfa") ||
 		strings.Contains(got.Body.String(), `name="mfa_code"`) {
-		t.Fatal("MFA success did not return inventory")
+		t.Fatal("MFA sign-in failed or fetched inventory")
+	}
+	discover := func() *httptest.ResponseRecorder {
+		return b.request("POST", "/protect/discover", url.Values{
+			"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
+		}, headers)
+	}
+	if got := discover(); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "horn-after-mfa") {
+		t.Fatal("signed-in discovery failed")
 	}
 	expire = true
-	if got := verify(""); got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+	if got := discover(); got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) {
 		t.Fatal("expired session did not request verification")
 	}
 	for range 3 {
@@ -364,16 +413,20 @@ func TestAuthenticatorInventoryFailureDoesNotRequireAnotherCode(t *testing.T) {
 		"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
 	}, nil)
 	form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
-	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+	if got := b.request("POST", "/protect/sign-in", form, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
 		t.Fatal("initial login did not request verification")
 	}
 	form.Set("mfa_code", "654321")
-	got := b.request("POST", "/protect/discover", form, nil)
+	got := b.request("POST", "/protect/sign-in", form, nil)
+	if got.Code != http.StatusOK || inventories.Load() != 0 {
+		t.Fatal("verification failed or loaded inventory")
+	}
+	form.Del("mfa_code")
+	got = b.request("POST", "/protect/discover", form, nil)
 	if got.Code != http.StatusBadGateway || strings.Contains(got.Body.String(), `name="mfa_code"`) ||
 		!strings.Contains(got.Body.String(), "HTTP 500") {
 		t.Fatal("post-login inventory failure retained MFA or hid the inventory error")
 	}
-	form.Del("mfa_code")
 	for i := range 6 {
 		got = b.request("POST", "/protect/discover", form, nil)
 		want := http.StatusBadGateway
@@ -408,7 +461,7 @@ func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
 	}
 	saved := b.request("POST", "/settings/protect", settings, nil)
 	oldGeneration := hiddenValue(t, saved, "connection_generation")
-	challenge := b.request("POST", "/protect/discover", url.Values{
+	challenge := b.request("POST", "/protect/sign-in", url.Values{
 		"csrf": {token}, "connection_generation": {oldGeneration},
 	}, nil)
 	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
@@ -417,7 +470,7 @@ func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
 	settings.Set("host", second.URL)
 	saved = b.request("POST", "/settings/protect", settings, nil)
 	for _, generation := range []string{oldGeneration, "", "invalid"} {
-		got := b.request("POST", "/protect/discover", url.Values{
+		got := b.request("POST", "/protect/sign-in", url.Values{
 			"csrf": {token}, "connection_generation": {generation}, "mfa_code": {"654321"},
 		}, nil)
 		if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "settings changed") ||
@@ -425,7 +478,7 @@ func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
 			t.Fatal("stale or unbound code reached the replacement console", got.Code)
 		}
 	}
-	got := b.request("POST", "/protect/discover", url.Values{
+	got := b.request("POST", "/protect/sign-in", url.Values{
 		"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
 	}, nil)
 	if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) || secondRequests.Load() != 1 {
@@ -441,10 +494,10 @@ func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			started, release := make(chan struct{}), make(chan struct{})
-			var logins atomic.Int32
+			var logins, inventories atomic.Int32
 			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/auth/login" {
-					if logins.Add(1) == 1 {
+					if logins.Add(1) == 1 && challenge {
 						close(started)
 						select {
 						case <-release:
@@ -458,6 +511,14 @@ func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
 						http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
 					}
 					return
+				}
+				if inventories.Add(1) == 1 && !challenge {
+					close(started)
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
 				}
 				io.WriteString(w, `{"speakers":[{"id":"superseded-horn"}]}`)
 			}))
@@ -477,14 +538,21 @@ func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
 			}
 			saved := b.request("POST", "/settings/protect", settings, nil)
 			form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+			path := "/protect/sign-in"
+			if !challenge {
+				if got := b.request("POST", path, form, nil); got.Code != http.StatusOK {
+					t.Fatal("initial sign-in failed")
+				}
+				path = "/protect/discover"
+			}
 			done := make(chan *httptest.ResponseRecorder, 1)
-			go func() { done <- b.request("POST", "/protect/discover", form, nil) }()
+			go func() { done <- b.request("POST", path, form, nil) }()
 			select {
 			case <-started:
 			case <-time.After(5 * time.Second):
 				t.Fatal("discovery did not reach the simulated console")
 			}
-			overlap := b.request("POST", "/protect/discover", form, nil)
+			overlap := b.request("POST", path, form, nil)
 			if overlap.Code != http.StatusUnprocessableEntity || !strings.Contains(overlap.Body.String(), "already running") || logins.Load() != 1 {
 				t.Fatal("overlapping discovery was not rejected before login")
 			}
@@ -510,7 +578,13 @@ func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
 				t.Fatal("superseded discovery did not finish")
 			}
 			form.Set("connection_generation", hiddenValue(t, saved, "connection_generation"))
-			got := b.request("POST", "/protect/discover", form, nil)
+			got := b.request("POST", "/protect/sign-in", form, nil)
+			if !challenge {
+				if got.Code != http.StatusOK {
+					t.Fatal("replacement sign-in failed")
+				}
+				got = b.request("POST", path, form, nil)
+			}
 			if logins.Load() != 2 || (challenge && got.Code != http.StatusUnprocessableEntity) ||
 				(!challenge && got.Code != http.StatusOK) {
 				t.Fatal("fresh discovery did not use a replacement client")

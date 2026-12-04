@@ -27,6 +27,15 @@ Discovery now runs from the authenticated browser. Hardware audio testing still
 precedes SIP; its eventual UI replaces a required `--test-zone` CLI workflow.
 This slice deliberately does not install FFmpeg before audio exists.
 
+On 2026-12-04 the owner reported that console sign-in/discovery now works and
+provided an inventory screenshot; this is operator-reported evidence, not an
+independently executed account/hardware test. The next UX slice separates
+Protect sign-in and its authenticator dialog from inventory discovery. Its
+incremental filter hides explicit false speaker flags, keeps unknowns visible,
+and offers full-inventory diagnostics. A paging model allowlist remains a later
+decision. Camera paging is excluded for now; future support depends on resolving
+cross-device synchronization rather than merely detecting a speaker flag.
+
 ### Owner requirement: multiple Protect consoles
 
 On 2026-12-04 the owner clarified that the bridge must eventually integrate

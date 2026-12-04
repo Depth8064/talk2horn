@@ -1,5 +1,43 @@
 # Verification
 
+## Protect Sign-In Dialog And Inventory Filter: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), and Hugo 0.169.0:
+
+- `go test -race -count=1 ./internal/web -run
+  'TestDiscoveryRejectsOverlapAndReplacedClientOutcomes|TestAuthenticatorVerificationUI'`:
+  passed after correcting the migrated in-flight fixture to block inventory
+  rather than the login branch. The first broader focused run failed that
+  fixture; the completed full suite passed.
+- `npm run test:e2e -- --grep "Protect sign-in"`: passed in all four browser
+  projects. An initial backward-tab expectation failed; the corrected regression
+  checks autofocus, forward keyboard navigation, Escape, reopening, in-dialog
+  errors, clearing canceled/submitted codes, and successful dialog removal.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 32 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+
+HTTPS fixtures verify sign-in does not read inventory, discovery does not perform
+initial sign-in or submit codes, and generation/concurrency/privacy protections
+remain effective. Filtering fixtures hide explicit false flags (even on a horn
+model), retain true/unknown flags, restore hidden devices from the cache, and
+distinguish fully filtered inventory from an empty response. Allowlisted
+diagnostics preserve missing/false distinctions and exclude a fixture key.
+Browser sign-in tests use synthetic responses; filter tests use actual local
+handler responses. Go handler tests inspect full-page verification markup;
+existing browser tests cover no-JavaScript settings forms, not a complete
+browser-driven no-JavaScript MFA lifecycle.
+
+The owner separately reported successful console login/discovery and supplied an
+inventory screenshot before this slice. That is operator-reported evidence, not
+an account/hardware check executed here. No real account, console or horn was
+accessed for this change. Paging, camera audio, model allowlists and cross-device
+audio sync remain unimplemented. Workflow/container checks were not run locally;
+their configuration and dependencies are unchanged. This feature slice is not
+yet the published dev image.
+
 ## UniFi Authenticator Sign-In: 2026-12-04
 
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0

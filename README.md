@@ -21,6 +21,12 @@ UniFi password accounts can complete six-digit authenticator challenges in the
 web UI where the console permits this login method. Codes are never saved;
 expired sessions or restarts may require fresh verification. Federated SSO and
 push/passkey authentication are not implemented.
+Use **Save and sign in** to complete verification in a popup (an ordinary form
+without JavaScript), then discover inventory separately. Devices explicitly
+reporting **Speaker: No** are hidden by default; **Show all devices** restores
+them for inspection. Expand device diagnostics for safe model/firmware and
+reported capability metadata. Unknown capability remains visible. This is not
+a paging allowlist, and camera paging remains out of scope.
 
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)

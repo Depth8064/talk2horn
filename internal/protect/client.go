@@ -20,15 +20,18 @@ import (
 )
 
 type Device struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	ModelKey     string `json:"modelKey"`
-	MAC          string `json:"mac"`
-	Host         string `json:"host"`
-	State        string `json:"state"`
-	HasSpeaker   *bool  `json:"-"`
-	FeatureFlags struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Type            string `json:"type"`
+	ModelKey        string `json:"modelKey"`
+	MAC             string `json:"mac"`
+	Host            string `json:"host"`
+	State           string `json:"state"`
+	FirmwareVersion string `json:"firmwareVersion"`
+	IsAdopted       *bool  `json:"isAdopted"`
+	IsConnected     *bool  `json:"isConnected"`
+	HasSpeaker      *bool  `json:"-"`
+	FeatureFlags    struct {
 		HasSpeaker *bool `json:"hasSpeaker"`
 	} `json:"featureFlags"`
 	Resource string `json:"-"`
@@ -47,10 +50,17 @@ type Client struct {
 var ErrMFARequired = errors.New("Protect sign-in requires a current six-digit authenticator code")
 
 func (d Device) SpeakerStatus() string {
-	if d.HasSpeaker == nil {
+	return reportedBool(d.HasSpeaker)
+}
+
+func (d Device) AdoptionStatus() string   { return reportedBool(d.IsAdopted) }
+func (d Device) ConnectionStatus() string { return reportedBool(d.IsConnected) }
+
+func reportedBool(value *bool) string {
+	if value == nil {
 		return "Unknown"
 	}
-	if *d.HasSpeaker {
+	if *value {
 		return "Yes"
 	}
 	return "No"
@@ -181,19 +191,46 @@ func (c *Client) MFARequired() bool {
 	return c.mfaRequired
 }
 
+func (c *Client) Authenticated() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.loggedIn
+}
+
+func validateCode(code string) error {
+	if code != "" && (len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' })) {
+		return fmt.Errorf("%w; enter exactly six digits", ErrMFARequired)
+	}
+	return nil
+}
+
+func (c *Client) SignIn(ctx context.Context, code string) error {
+	if err := validateCode(code); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.signIn(ctx, code)
+}
+
+func (c *Client) signIn(ctx context.Context, code string) error {
+	if c.loggedIn {
+		return nil
+	}
+	if c.mfaRequired && code == "" {
+		return ErrMFARequired
+	}
+	return c.login(ctx, code)
+}
+
 func (c *Client) DiscoverWithMFA(ctx context.Context, code string) ([]Device, error) {
-	if code != "" {
-		if len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' }) {
-			return nil, fmt.Errorf("%w; enter exactly six digits", ErrMFARequired)
-		}
+	if err := validateCode(code); err != nil {
+		return nil, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.loggedIn {
-		if c.mfaRequired && code == "" {
-			return nil, ErrMFARequired
-		}
-		if err := c.login(ctx, code); err != nil {
+		if err := c.signIn(ctx, code); err != nil {
 			return nil, err
 		}
 		code = ""
