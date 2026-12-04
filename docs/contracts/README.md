@@ -12,7 +12,7 @@ description of every implementation detail or a substitute for tests.
 | --- | --- | --- |
 | [REPO](repo.md) | Repository, security, testing, compatibility, and releases | Draft with owner decisions recorded |
 | [EXAMPLE](example-feature.md) | Small example showing the format | Example, not an approved product promise |
-| [WEB](web.md) | Administrator setup, Protect connection and read-only inventory | Draft with owner choices recorded |
+| [WEB](web.md) | Administrator setup, Protect inventory and explicit test tone | Draft with owner choices recorded |
 
 ## Shared Format
 

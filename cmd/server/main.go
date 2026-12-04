@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Depth8064/talk2horn/internal/audio"
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/web"
 )
@@ -26,9 +27,21 @@ var (
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "check the running service and exit")
 	showVersion := flag.Bool("version", false, "print build version and exit")
+	checkAudio := flag.Bool("check-audio", false, "verify local FFmpeg tone encoding without contacting Protect")
 	flag.Parse()
 	if *showVersion {
 		fmt.Printf("%s commit=%s built=%s\n", version, commit, date)
+		return
+	}
+	if *checkAudio {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		frames, err := audio.Tone(ctx)
+		if err != nil {
+			slog.Error("audio encoder check failed", "error", err)
+			os.Exit(1)
+		}
+		fmt.Printf("AAC-LC 24000 Hz mono: %d complete ADTS frames; no sound transmitted\n", len(frames))
 		return
 	}
 	cfg, err := config.Load()

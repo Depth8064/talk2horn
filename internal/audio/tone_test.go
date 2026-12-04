@@ -1,0 +1,90 @@
+package audio
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"math"
+	"os/exec"
+	"testing"
+	"time"
+)
+
+func TestFramesRejectsInvalidAudio(t *testing.T) {
+	valid := bytes.Repeat([]byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}, 53)
+	if frames, err := Frames(valid); err != nil || len(frames) != 53 {
+		t.Fatalf("valid frames: %d %v", len(frames), err)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func([]byte) []byte
+	}{
+		{"truncated-header", func(b []byte) []byte { return b[:3] }},
+		{"truncated-frame", func(b []byte) []byte { return b[:len(b)-1] }},
+		{"wrong-profile", func(b []byte) []byte { b[2] ^= 0x40; return b }},
+		{"wrong-rate", func(b []byte) []byte { b[2] ^= 0x04; return b }},
+		{"stereo", func(b []byte) []byte { b[3] = 0x80; return b }},
+		{"multiple-blocks", func(b []byte) []byte { b[6] |= 1; return b }},
+		{"junk-prefix", func(b []byte) []byte { return append([]byte{0}, b...) }},
+		{"too-long", func(b []byte) []byte { return append(b, b...) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Frames(tc.mutate(bytes.Clone(valid))); err == nil {
+				t.Fatal("invalid audio was accepted")
+			}
+		})
+	}
+}
+
+func TestFFmpegToneLevelAndEnvelope(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("FFmpeg not installed; packaged runtime is checked by container smoke test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	frames, err := Tone(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+		"-f", "aac", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "24000", "pipe:1")
+	cmd.Stdin = bytes.NewReader(bytes.Join(frames, nil))
+	decoded, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := make([]float64, len(decoded)/2)
+	peak := 0.0
+	for i := range samples {
+		samples[i] = float64(int16(binary.LittleEndian.Uint16(decoded[i*2:]))) / 32768
+		peak = math.Max(peak, math.Abs(samples[i]))
+	}
+	if peak < 0.004 || peak > 0.0125 {
+		t.Fatalf("decoded tone peak %f is silent or exceeds the conservative signal limit", peak)
+	}
+	rms := func(start, end float64) float64 {
+		var sum float64
+		window := samples[int(start*SampleRate):int(end*SampleRate)]
+		for _, value := range window {
+			sum += value * value
+		}
+		return math.Sqrt(sum / float64(len(window)))
+	}
+	duration := float64(len(samples)) / SampleRate
+	if duration < 2.2 || duration > 2.6 || rms(0, 0.8) > 0.0001 || rms(duration-0.15, duration) > 0.0001 {
+		t.Fatal("tone duration or leading/trailing silence is incorrect")
+	}
+	middle := rms(1.3, 1.6)
+	if middle < 0.004 || rms(0.95, 1.05) >= middle*0.8 || rms(1.8, 1.9) >= middle*0.8 {
+		t.Fatal("tone is missing its gentle fade envelope")
+	}
+	crossings := 0
+	for i := int(1.3*SampleRate) + 1; i < int(1.6*SampleRate); i++ {
+		if samples[i] >= 0 && samples[i-1] < 0 {
+			crossings++
+		}
+	}
+	if crossings < 130 || crossings > 134 {
+		t.Fatalf("unexpected tone frequency: %d positive zero crossings in 300 ms", crossings)
+	}
+}

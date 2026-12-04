@@ -12,3 +12,4 @@ for (let attempt = 0; attempt < 30; attempt += 1) {
   }
 }
 if (!healthy) throw new Error('Container failed its liveness probe');
+execFileSync('docker', ['exec', 'smoke', '/server', '-check-audio'], { stdio: 'pipe' });

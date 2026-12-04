@@ -5,9 +5,9 @@ receives SIP paging calls and streams audio to configured horn zones.
 The selected audio backend is a separately packaged FFmpeg executable, with
 Docker-first deployment; no custom or pure-Go AAC encoder is planned for v1.
 
-**Status: authenticated web setup and read-only Protect discovery.** Sign in,
+**Status: authenticated web setup, Protect discovery and an explicit horn test tone.** Sign in,
 replace the bootstrap password, save a Protect connection, and discover its
-speakers, cameras, and chimes. SIP registration, audio encoding, zones, and
+speakers, cameras, and chimes. SIP registration, live audio, zones, and
 paging are not implemented. See the
 [investigation and implementation plan](docs/implementation-plan.md) for
 corrections to the initial handoff, recommendations, milestones, and open decisions.
@@ -23,13 +23,21 @@ expired sessions or restarts may require fresh verification. Federated SSO and
 push/passkey authentication are not implemented.
 Use **Save and sign in** to complete verification in a popup (an ordinary form
 without JavaScript), then discover inventory separately. Devices explicitly
-reporting **Speaker: No** are hidden by default; **Show all devices** restores
+reporting **Speaker: No** or **Adopted: No** are hidden by default; **Show all devices** restores
 them for inspection. Expand device diagnostics for safe model/firmware and
 reported capability metadata. Unknown capability remains visible. This is not
 a paging allowlist, and camera paging remains out of scope.
 Unnamed devices get clearly marked model/short-ID labels. Copy or download
 sanitized diagnostics from the cached inventory to investigate firmware and
 capability differences without exporting names, IDs, addresses or credentials.
+
+Adopted AI Horn Speakers offer a confirmed **Play gentle test tone** and
+**Stop test tone**. The one-second, faded signal is encoded by FFmpeg at about
+1% peak amplitude; physical loudness still depends on the device. Lower its
+Protect volume and check the area first. The test does not change saved volume
+or alarms. A transmitted tone is not proof of audible playback.
+Docker includes FFmpeg; native audio tests require it on PATH.
+`go run ./cmd/server -check-audio` checks encoding locally without emitting sound.
 
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)
@@ -92,7 +100,8 @@ Make is optional; see the Makefile for equivalent Go commands.
 cmd/server/       process wiring, lifecycle, health probe
 internal/config/  validated environment configuration and durable YAML settings
 internal/auth/    password hashing, bounded sessions and login rate limits
-internal/protect/ authenticated read-only console discovery
+internal/protect/ authenticated console discovery and bounded horn talkback
+internal/audio/   fixed test-tone FFmpeg encoding and strict ADTS validation
 internal/web/     HTTP handlers, HTML layouts/partials, embedded assets
 tests/            JS/unit, API, desktop/mobile browser regressions
 scripts/          test, security, CI/release and repository setup helpers
