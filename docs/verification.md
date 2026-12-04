@@ -1,5 +1,28 @@
 # Verification
 
+## Explicit Adoption Inventory Filter: 2026-12-04
+
+Owner-selected behavior adds explicit Adopted: No to the existing Speaker: No
+default filter. Unknown adoption/capability remains visible; connection state
+does not determine visibility.
+
+Executed locally on native Windows amd64:
+
+- `go test -race -count=1 ./internal/web -run '^TestDiscoveryUI$'`: passed.
+  The first run failed a new assertion that assumed diagnostic device order;
+  the corrected assertion counts unadopted records independently of sorting.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 36 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed with Hugo 0.169.0.
+
+Handler regressions cover hiding unadopted entries with true/unknown speaker
+flags, retaining adopted-but-disconnected entries and unknown adoption,
+restoring hidden entries from cache without console requests, and retaining
+them in sanitized diagnostics. The visibility filter is not a playback allowlist.
+No real console or audio test was executed. Workflow, security and container
+checks were not rerun; those surfaces and dependencies are unchanged. This slice
+is not yet published in a dev image.
+
 ## PR #7 Clipboard Review Correction: 2026-12-04
 
 Copilot review identified that awaiting diagnostics before calling `writeText`

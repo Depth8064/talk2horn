@@ -238,7 +238,11 @@ func TestDiscoveryUI(t *testing.T) {
 				io.WriteString(w, `{"speakers":[{"id":"explicit-no-horn","type":"AI Horn Speaker","featureFlags":{"hasSpeaker":false}}]}`)
 				return
 			}
-			io.WriteString(w, `{"nvr":{"marketName":"UNVR-Pro","version":"7.4.114","firmwareVersion":"4.4.0","name":"private-console-name","host":"private-console-address","accessKey":"private-console-key"},"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":false,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","name":"private-camera-name","mac":"private-camera-mac","host":"private-camera-address","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
+			if inventoryMode.Load() == 3 {
+				io.WriteString(w, `{"speakers":[{"id":"unadopted-unknown","isAdopted":false},{"id":"unadopted-speaker","isAdopted":false,"featureFlags":{"hasSpeaker":true}},{"id":"adopted-offline","isAdopted":true,"state":"DISCONNECTED","isConnected":false},{"id":"unknown-adoption","featureFlags":{"hasSpeaker":true}}]}`)
+				return
+			}
+			io.WriteString(w, `{"nvr":{"marketName":"UNVR-Pro","version":"7.4.114","firmwareVersion":"4.4.0","name":"private-console-name","host":"private-console-address","accessKey":"private-console-key"},"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":true,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","name":"private-camera-name","mac":"private-camera-mac","host":"private-camera-address","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -270,7 +274,7 @@ func TestDiscoveryUI(t *testing.T) {
 		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "Showing 3 of 4") ||
 		strings.Contains(got.Body.String(), "camera-no") || !strings.Contains(got.Body.String(), "camera-yes") ||
 		!strings.Contains(got.Body.String(), "unknown-chime") || !strings.Contains(got.Body.String(), "1.2.3") ||
-		!strings.Contains(got.Body.String(), "<dd>speaker</dd>") || !strings.Contains(got.Body.String(), "<dt>Adopted</dt><dd>No</dd>") ||
+		!strings.Contains(got.Body.String(), "<dd>speaker</dd>") || !strings.Contains(got.Body.String(), "<dt>Adopted</dt><dd>Yes</dd>") ||
 		!strings.Contains(got.Body.String(), "<dt>Connected flag</dt><dd>Yes</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") || strings.Contains(got.Body.String(), "private-diagnostic-secret") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
@@ -324,6 +328,37 @@ func TestDiscoveryUI(t *testing.T) {
 	form.Set("devices", "all")
 	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), "camera-no") {
 		t.Fatal("inventory refresh lost the selected filter")
+	}
+	inventoryMode.Store(3)
+	form.Del("devices")
+	got = b.request("POST", "/protect/discover", form, nil)
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "Showing 2 of 4") ||
+		strings.Contains(got.Body.String(), "unadopted-") || !strings.Contains(got.Body.String(), "adopted-offline") ||
+		!strings.Contains(got.Body.String(), "unknown-adoption") {
+		t.Fatal("adoption filtering lost unknown/offline devices or retained explicitly unadopted devices")
+	}
+	beforeAll := inventories.Load()
+	all = b.request("GET", "/?devices=all", nil, nil)
+	if !strings.Contains(all.Body.String(), "unadopted-unknown") || !strings.Contains(all.Body.String(), "unadopted-speaker") ||
+		!strings.Contains(all.Body.String(), "Showing 4 of 4") || inventories.Load() != beforeAll {
+		t.Fatal("Show all did not restore cached unadopted devices")
+	}
+	diagnostics = b.request("GET", "/protect/diagnostics", nil, nil)
+	if err := json.Unmarshal(diagnostics.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	unadopted := 0
+	for _, device := range report.Devices {
+		if device["is_adopted"] == false {
+			unadopted++
+		}
+	}
+	if diagnostics.Code != http.StatusOK || len(report.Devices) != 4 || unadopted != 2 {
+		t.Fatal("diagnostics omitted or changed filtered unadopted devices")
+	}
+	if got := b.request("GET", "/", nil, nil); strings.Contains(got.Body.String(), "unadopted-") ||
+		!strings.Contains(got.Body.String(), "Showing 2 of 4") {
+		t.Fatal("adoption filter mutated the cached inventory")
 	}
 	inventoryMode.Store(1)
 	form.Del("devices")

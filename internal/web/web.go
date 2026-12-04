@@ -208,7 +208,8 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, data pageData, s
 		if !data.ShowAll {
 			visible := data.Devices[:0]
 			for _, device := range data.Devices {
-				if device.HasSpeaker == nil || *device.HasSpeaker {
+				if (device.HasSpeaker == nil || *device.HasSpeaker) &&
+					(device.IsAdopted == nil || *device.IsAdopted) {
 					visible = append(visible, device)
 				}
 			}

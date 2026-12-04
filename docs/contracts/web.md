@@ -58,9 +58,10 @@ Read `bootstrap.speakers`, `cameras`, and `chimes` when present. Distinguish an
 empty collection, absent capability metadata, and a failed request. Display
 device IDs, names, model/type, MAC, address, source collection and speaker flag.
 Inventory membership is not proof of horn playback support.
-By default hide only devices whose reported speaker flag is explicitly false.
-Retain unknown and true flags, regardless of collection, model or reported
-connection state. Offer Show all without discarding the full cached inventory.
+By default hide devices whose reported speaker or adoption flag is explicitly
+false. Retain devices with unknown or true flags on both fields, regardless of
+collection, model or reported connection state. Offer Show all without discarding
+the full cached inventory.
 Preserve the chosen view through sign-in and discovery submissions. Distinguish
 an empty inventory from a nonempty inventory entirely hidden by the filter.
 Expose allowlisted per-device diagnostics: collection, model key, type, firmware,
@@ -165,7 +166,8 @@ exist yet.
 - The authenticator dialog focuses its input, supports keyboard cancellation,
   clears canceled/submitted codes in the enhanced UI and shows rejection/network
   errors inside it.
-- False speaker flags are hidden by default; unknown/true remain visible.
+- False speaker or adoption flags are hidden by default; devices with
+  unknown/true flags on both fields remain visible, even when disconnected.
   Show all restores hidden devices without another console request. Diagnostic
   output preserves unknown/false distinctions and never exposes raw secrets.
 - Missing/blank names get visibly generated model/short-ID labels, not guessed
@@ -206,6 +208,11 @@ hide explicit Speaker: No, retain unknowns, and inspect diagnostics before
 refining identification. A model allowlist is a possible later paging policy,
 not implemented here. Camera paging is not authorized in this scope; possible
 future camera support is conditional on resolving cross-device audio sync.
+
+Subsequent owner choice on 2026-12-04 adds explicit Adopted: No to the default
+filter. Unknown adoption remains visible, and Show all restores unadopted entries.
+This is inventory visibility, not playback eligibility. The owner prioritizes a
+real single-horn audio test before Talk integration.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

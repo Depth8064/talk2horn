@@ -67,9 +67,9 @@
       <button class="secondary" type="submit" {{if not .SignedIn}}disabled{{end}}>Discover devices</button>
     </form>
   </div>
-  <p class="muted">Hide devices explicitly reporting Speaker: No; unknown capability stays visible for investigation. Inventory is not a paging allowlist. Camera paging is out of scope, and no sound will play.</p>
+  <p class="muted">Hide devices explicitly reporting Speaker: No or Adopted: No; unknown capability and adoption stay visible for investigation. Reported connection state does not hide devices. Inventory is not a paging allowlist. Camera paging is out of scope, and no sound will play.</p>
   <form action="/" method="get" hx-get="/" hx-target="#workspace" hx-swap="innerHTML">
-    <label class="checkbox"><input type="checkbox" name="devices" value="all" {{if .ShowAll}}checked{{end}}>Show all devices, including Speaker: No</label>
+    <label class="checkbox"><input type="checkbox" name="devices" value="all" {{if .ShowAll}}checked{{end}}>Show all devices, including Speaker: No and Adopted: No</label>
     <button class="secondary" type="submit">Apply filter</button>
   </form>
   {{if .Discovered}}<p class="muted">Showing {{len .Devices}} of {{.TotalDevices}} reported devices.</p>{{end}}
