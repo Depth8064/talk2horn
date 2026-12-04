@@ -52,6 +52,13 @@ specific migration format or cross-console failure policy.
 
 ### API-key pairing and local detection feasibility (2026-12-04)
 
+Subsequent owner clarification selected UniFi password plus authenticator-code
+login. The UI now supports the console's HTTP 499 challenge using a code supplied
+by the operator, with bounded submissions and memory-only console sessions.
+This supersedes the earlier local-only/no-interactive-MFA onboarding limitation.
+It is not a hosted OAuth flow or federated SSO implementation. Real account
+acceptance on Fabric-managed firmware and live horn authorization remain unverified.
+
 The owner prefers account-based onboarding over requiring local-only accounts
 and selected API-key feasibility investigation before adding a private account/MFA
 flow. The current implementation still uses console session authentication.

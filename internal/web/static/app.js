@@ -1,4 +1,6 @@
-document.addEventListener('htmx:beforeRequest', () => {
+document.addEventListener('htmx:beforeRequest', event => {
+  const code = event.detail.elt.closest('form')?.querySelector('input[name="mfa_code"]');
+  if (code) code.value = '';
   const error = document.querySelector('#request-error');
   if (error) {
     error.hidden = true;
@@ -7,7 +9,7 @@ document.addEventListener('htmx:beforeRequest', () => {
 });
 
 document.addEventListener('htmx:beforeSwap', event => {
-  if ([422, 502].includes(event.detail.xhr.status)) {
+  if ([422, 429, 502].includes(event.detail.xhr.status)) {
     event.detail.shouldSwap = true;
     event.detail.isError = false;
   }

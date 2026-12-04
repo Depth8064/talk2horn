@@ -1,7 +1,9 @@
 package web
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io"
@@ -9,9 +11,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
@@ -71,10 +77,14 @@ func (b *browser) login(password string) *httptest.ResponseRecorder {
 }
 
 func csrf(t *testing.T, response *httptest.ResponseRecorder) string {
+	return hiddenValue(t, response, "csrf")
+}
+
+func hiddenValue(t *testing.T, response *httptest.ResponseRecorder, name string) string {
 	t.Helper()
-	match := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
+	match := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
 	if len(match) != 2 {
-		t.Fatalf("no csrf token in response %d: %s", response.Code, response.Body.String())
+		t.Fatalf("no %s in response %d: %s", name, response.Code, response.Body.String())
 	}
 	return match[1]
 }
@@ -226,12 +236,286 @@ func TestDiscoveryUI(t *testing.T) {
 	b := newBrowser(t)
 	b.unlock()
 	token := csrf(t, b.request("GET", "/", nil, nil))
-	b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
-	got := b.request("POST", "/protect/discover", url.Values{"csrf": {token}}, nil)
+	saved := b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
+	got := b.request("POST", "/protect/discover", url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}, nil)
 	if got.Code != 200 || !strings.Contains(got.Body.String(), "horn-id") || !strings.Contains(got.Body.String(), "&lt;img") ||
 		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "<dd>No</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
+	}
+}
+
+func TestAuthenticatorVerificationUI(t *testing.T) {
+	expire := false
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			var body struct {
+				Token string `json:"token"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			if body.Token == "" {
+				w.WriteHeader(499)
+			} else if body.Token == "654321" {
+				http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-mfa-session", Path: "/"})
+			} else {
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, "private-rejection-body")
+			}
+			return
+		}
+		if expire {
+			expire = false
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"speakers":[{"id":"horn-after-mfa"}]}`)
+	}))
+	defer console.Close()
+	var logs bytes.Buffer
+	b := &browser{t: t, cfg: config.Config{DataDir: t.TempDir(), BootstrapPassword: initialPassword}}
+	handler, err := Handler(b.cfg, slog.New(slog.NewTextHandler(&logs, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.handler = handler
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	saved := b.request("POST", "/settings/protect", url.Values{
+		"csrf": {token}, "host": {console.URL}, "username": {"account@example.test"},
+		"password": {"private-account-password"}, "insecure_tls": {"on"},
+	}, nil)
+	before, err := os.ReadFile(filepath.Join(b.cfg.DataDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]string{"HX-Request": "true"}
+	verify := func(code string) *httptest.ResponseRecorder {
+		return b.request("POST", "/protect/discover", url.Values{
+			"csrf": {token}, "mfa_code": {code}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
+		}, headers)
+	}
+	challenge := verify("")
+	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
+		t.Fatal("MFA challenge not presented", challenge.Code, challenge.Body.String())
+	}
+	if got := b.request("GET", "/", nil, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("refresh lost pending verification")
+	}
+	if got := verify("111111"); got.Code != http.StatusUnprocessableEntity || strings.Contains(got.Body.String(), "111111") {
+		t.Fatal("incorrect code was accepted or echoed")
+	}
+	if got := verify("654321"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "horn-after-mfa") ||
+		strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("MFA success did not return inventory")
+	}
+	expire = true
+	if got := verify(""); got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("expired session did not request verification")
+	}
+	for range 3 {
+		if got := verify("111111"); got.Code != http.StatusUnprocessableEntity {
+			t.Fatal("unexpected verification response", got.Code)
+		}
+	}
+	if got := verify("111111"); got.Code != http.StatusTooManyRequests || got.Header().Get("Retry-After") != "60" {
+		t.Fatal("verification attempts were not bounded")
+	}
+	after, err := os.ReadFile(filepath.Join(b.cfg.DataDir, "config.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("verification changed persisted settings")
+	}
+	for _, secret := range []string{"111111", "654321", "private-account-password", "private-mfa-session", "private-rejection-body"} {
+		if strings.Contains(logs.String(), secret) {
+			t.Fatal("verification logs exposed private data")
+		}
+	}
+}
+
+func TestAuthenticatorInventoryFailureDoesNotRequireAnotherCode(t *testing.T) {
+	var logins, inventories atomic.Int32
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			if logins.Add(1) == 1 {
+				w.WriteHeader(499)
+			} else {
+				http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
+			}
+			return
+		}
+		switch n := inventories.Add(1); {
+		case n == 2:
+			io.WriteString(w, `{"invalid`)
+		case n < 7:
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			io.WriteString(w, `{"speakers":[{"id":"horn-after-retry"}]}`)
+		}
+	}))
+	defer console.Close()
+	b := newBrowser(t)
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	saved := b.request("POST", "/settings/protect", url.Values{
+		"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+	}, nil)
+	form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("initial login did not request verification")
+	}
+	form.Set("mfa_code", "654321")
+	got := b.request("POST", "/protect/discover", form, nil)
+	if got.Code != http.StatusBadGateway || strings.Contains(got.Body.String(), `name="mfa_code"`) ||
+		!strings.Contains(got.Body.String(), "HTTP 500") {
+		t.Fatal("post-login inventory failure retained MFA or hid the inventory error")
+	}
+	form.Del("mfa_code")
+	for i := range 6 {
+		got = b.request("POST", "/protect/discover", form, nil)
+		want := http.StatusBadGateway
+		if i == 5 {
+			want = http.StatusOK
+		}
+		if got.Code != want || strings.Contains(got.Body.String(), `name="mfa_code"`) {
+			t.Fatal("inventory retry required verification or hit its limit", got.Code)
+		}
+	}
+	if logins.Load() != 2 || inventories.Load() != 7 || !strings.Contains(got.Body.String(), "horn-after-retry") {
+		t.Fatal("inventory retries did not reuse the authenticated console session")
+	}
+}
+
+func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
+	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(499)
+	}))
+	defer first.Close()
+	var secondRequests atomic.Int32
+	second := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondRequests.Add(1)
+		w.WriteHeader(499)
+	}))
+	defer second.Close()
+	b := newBrowser(t)
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	settings := url.Values{
+		"csrf": {token}, "host": {first.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+	}
+	saved := b.request("POST", "/settings/protect", settings, nil)
+	oldGeneration := hiddenValue(t, saved, "connection_generation")
+	challenge := b.request("POST", "/protect/discover", url.Values{
+		"csrf": {token}, "connection_generation": {oldGeneration},
+	}, nil)
+	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
+		t.Fatal("first console did not request MFA")
+	}
+	settings.Set("host", second.URL)
+	saved = b.request("POST", "/settings/protect", settings, nil)
+	for _, generation := range []string{oldGeneration, "", "invalid"} {
+		got := b.request("POST", "/protect/discover", url.Values{
+			"csrf": {token}, "connection_generation": {generation}, "mfa_code": {"654321"},
+		}, nil)
+		if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "settings changed") ||
+			strings.Contains(got.Body.String(), "654321") || secondRequests.Load() != 0 {
+			t.Fatal("stale or unbound code reached the replacement console", got.Code)
+		}
+	}
+	got := b.request("POST", "/protect/discover", url.Values{
+		"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
+	}, nil)
+	if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) || secondRequests.Load() != 1 {
+		t.Fatal("fresh form could not discover the replacement console")
+	}
+}
+
+func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
+	for _, challenge := range []bool{false, true} {
+		name := "inventory after identical save"
+		if challenge {
+			name = "MFA after settings change away and back"
+		}
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var logins atomic.Int32
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					if logins.Add(1) == 1 {
+						close(started)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					if challenge {
+						w.WriteHeader(499)
+					} else {
+						http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
+					}
+					return
+				}
+				io.WriteString(w, `{"speakers":[{"id":"superseded-horn"}]}`)
+			}))
+			defer console.Close()
+			defer func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			}()
+			b := newBrowser(t)
+			b.unlock()
+			token := csrf(t, b.request("GET", "/", nil, nil))
+			settings := url.Values{
+				"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+			}
+			saved := b.request("POST", "/settings/protect", settings, nil)
+			form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- b.request("POST", "/protect/discover", form, nil) }()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("discovery did not reach the simulated console")
+			}
+			overlap := b.request("POST", "/protect/discover", form, nil)
+			if overlap.Code != http.StatusUnprocessableEntity || !strings.Contains(overlap.Body.String(), "already running") || logins.Load() != 1 {
+				t.Fatal("overlapping discovery was not rejected before login")
+			}
+			if challenge {
+				settings.Set("host", "https://other-console.test")
+				if got := b.request("POST", "/settings/protect", settings, nil); got.Code != http.StatusOK {
+					t.Fatal("intermediate connection save failed")
+				}
+				settings.Set("host", console.URL)
+			}
+			saved = b.request("POST", "/settings/protect", settings, nil)
+			if saved.Code != http.StatusOK {
+				t.Fatal("replacement connection save failed")
+			}
+			close(release)
+			select {
+			case got := <-done:
+				if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "settings changed") ||
+					strings.Contains(got.Body.String(), "superseded-horn") || strings.Contains(got.Body.String(), `name="mfa_code"`) {
+					t.Fatal("superseded client restored inventory or MFA state")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("superseded discovery did not finish")
+			}
+			form.Set("connection_generation", hiddenValue(t, saved, "connection_generation"))
+			got := b.request("POST", "/protect/discover", form, nil)
+			if logins.Load() != 2 || (challenge && got.Code != http.StatusUnprocessableEntity) ||
+				(!challenge && got.Code != http.StatusOK) {
+				t.Fatal("fresh discovery did not use a replacement client")
+			}
+		})
 	}
 }
 
