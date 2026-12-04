@@ -6,6 +6,10 @@ services:
     environment:
       APP_ADDR: ":8080"
       APP_LOG_LEVEL: "${APP_LOG_LEVEL:-info}"
+      APP_ADMIN_PASSWORD: "${APP_ADMIN_PASSWORD:-}"
+      APP_COOKIE_SECURE: "${APP_COOKIE_SECURE:-true}"
+    volumes:
+      - data:/data
     read_only: true
     cap_drop:
       - ALL
@@ -13,3 +17,6 @@ services:
       - no-new-privileges:true
     restart: unless-stopped
     stop_grace_period: 15s
+
+volumes:
+  data:

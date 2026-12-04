@@ -2,46 +2,97 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"embed"
+	"errors"
 	"html/template"
 	"io/fs"
+	"log/slog"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/Depth8064/talk2horn/internal/auth"
+	"github.com/Depth8064/talk2horn/internal/config"
+	"github.com/Depth8064/talk2horn/internal/protect"
 )
 
 //go:embed templates static
 var content embed.FS
 
+const sessionCookie = "talk2horn_session"
+
 type pageData struct {
-	Name string
+	View          string
+	CSRF          string
+	Error         string
+	Notice        string
+	Protect       config.Protect
+	SavedHost     string
+	HasPassword   bool
+	Devices       []protect.Device
+	Discovered    bool
+	LastDiscovery string
 }
 
-func Handler() http.Handler {
-	pages := template.Must(template.ParseFS(content, "templates/*.html", "templates/partials/*.html"))
+type server struct {
+	pages         *template.Template
+	store         *config.Store
+	sessions      *auth.Manager
+	secureCookies bool
+	logger        *slog.Logger
+	authMu        sync.Mutex
+	loginSlots    chan struct{}
+	mu            sync.Mutex
+	client        *protect.Client
+	devices       []protect.Device
+	discovered    bool
+	discoveredAt  time.Time
+}
+
+func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
+	store, err := config.OpenStore(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	admin := store.Snapshot().Admin
+	if admin.PasswordHash == "" {
+		if cfg.BootstrapPassword == "" {
+			return nil, errors.New("first startup requires APP_ADMIN_PASSWORD or APP_ADMIN_PASSWORD_FILE")
+		}
+		hash, err := auth.HashPassword(cfg.BootstrapPassword)
+		if err != nil {
+			return nil, err
+		}
+		if err := store.SaveAdmin(config.Admin{PasswordHash: hash, MustChange: true}); err != nil {
+			return nil, err
+		}
+	} else if err := auth.ValidateHash(admin.PasswordHash); err != nil {
+		return nil, err
+	}
+	pages, err := template.ParseFS(content, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
 	assets, err := fs.Sub(content, "static")
 	if err != nil {
-		panic(err)
+		return nil, err
+	}
+	s := &server{
+		pages: pages, store: store, sessions: auth.NewManager(), secureCookies: cfg.SecureCookies,
+		logger: logger, loginSlots: make(chan struct{}, 2),
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Vary", "HX-Request, HX-History-Restore-Request")
-		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		if len(name) > 100 {
-			http.Error(w, "Name must be at most 100 bytes", http.StatusBadRequest)
-			return
-		}
-		view := "page"
-		if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
-			view = "greeting"
-		}
-		var result bytes.Buffer
-		if err := pages.ExecuteTemplate(&result, view, pageData{Name: name}); err != nil {
-			http.Error(w, "Unable to render page", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = result.WriteTo(w)
-	})
+	mux.HandleFunc("GET /login", s.loginPage)
+	mux.HandleFunc("POST /login", s.login)
+	mux.Handle("GET /{$}", s.authorize(s.home))
+	mux.Handle("GET /password", s.authorize(s.passwordPage))
+	mux.Handle("POST /password", s.authorize(s.password))
+	mux.Handle("POST /logout", s.authorize(s.logout))
+	mux.Handle("POST /settings/protect", s.authorize(s.saveProtect))
+	mux.Handle("POST /protect/discover", s.authorize(s.discover))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".js") {
@@ -58,6 +109,286 @@ func Handler() http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
 		protected.ServeHTTP(w, r)
+	}), nil
+}
+
+type authenticatedHandler func(http.ResponseWriter, *http.Request, auth.Session)
+
+func (s *server) authorize(next authenticatedHandler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil {
+			s.redirect(w, r, "/login")
+			return
+		}
+		session, ok := s.sessions.Lookup(cookie.Value)
+		if !ok {
+			s.redirect(w, r, "/login")
+			return
+		}
+		if s.store.Snapshot().Admin.MustChange && r.URL.Path != "/password" && r.URL.Path != "/logout" {
+			s.redirect(w, r, "/password")
+			return
+		}
+		if r.Method == "POST" {
+			r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+			if err := r.ParseForm(); err != nil {
+				http.Error(w, "Invalid or oversized form", http.StatusBadRequest)
+				return
+			}
+			if err := auth.CheckCSRF(session.CSRF, r.PostForm.Get("csrf")); err != nil {
+				http.Error(w, err.Error(), http.StatusForbidden)
+				return
+			}
+		}
+		next(w, r, session)
 	})
+}
+
+func (s *server) redirect(w http.ResponseWriter, r *http.Request, path string) {
+	if r.Header.Get("HX-Request") == "true" {
+		w.Header().Set("HX-Redirect", path)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+
+func (s *server) render(w http.ResponseWriter, r *http.Request, data pageData, status int) {
+	view := "page"
+	w.Header().Set("Vary", "HX-Request, HX-History-Restore-Request")
+	if data.View == "home" && r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
+		view = "workspace"
+	}
+	var result bytes.Buffer
+	if err := s.pages.ExecuteTemplate(&result, view, data); err != nil {
+		s.logger.Error("rendering page failed", "error", err)
+		http.Error(w, "Unable to render page", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	if _, err := result.WriteTo(w); err != nil {
+		s.logger.Warn("writing page failed", "error", err)
+	}
+}
+
+func (s *server) loginPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, pageData{View: "login"}, http.StatusOK)
+}
+
+func (s *server) login(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid or oversized login form", http.StatusBadRequest)
+		return
+	}
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if !s.sessions.AllowLogin(ip) {
+		w.Header().Set("Retry-After", "60")
+		s.render(w, r, pageData{View: "login", Error: "Too many sign-in attempts. Try again in a minute."}, http.StatusTooManyRequests)
+		return
+	}
+	select {
+	case s.loginSlots <- struct{}{}:
+		defer func() { <-s.loginSlots }()
+	default:
+		w.Header().Set("Retry-After", "5")
+		s.render(w, r, pageData{View: "login", Error: "Sign-in is busy. Please try again."}, http.StatusTooManyRequests)
+		return
+	}
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	admin := s.store.Snapshot().Admin
+	valid, err := auth.VerifyPassword(admin.PasswordHash, r.PostForm.Get("password"))
+	if err != nil {
+		s.logger.Error("administrator password verification failed", "error", err)
+		http.Error(w, "Unable to sign in", http.StatusInternalServerError)
+		return
+	}
+	if !valid || r.PostForm.Get("username") != "admin" {
+		s.render(w, r, pageData{View: "login", Error: "Incorrect username or password."}, http.StatusUnauthorized)
+		return
+	}
+	if cookie, err := r.Cookie(sessionCookie); err == nil {
+		s.sessions.Delete(cookie.Value)
+	}
+	if !s.createSession(w) {
+		return
+	}
+	path := "/"
+	if admin.MustChange {
+		path = "/password"
+	}
+	s.redirect(w, r, path)
+}
+
+func (s *server) createSession(w http.ResponseWriter) bool {
+	value, session, err := s.sessions.Create()
+	if err != nil {
+		s.logger.Error("creating session failed", "error", err)
+		http.Error(w, "Unable to create a session", http.StatusServiceUnavailable)
+		return false
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: value, Path: "/", HttpOnly: true, Secure: s.secureCookies,
+		SameSite: http.SameSiteStrictMode, Expires: session.Expires, MaxAge: int(auth.Lifetime.Seconds()),
+	})
+	return true
+}
+
+func (s *server) passwordPage(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.render(w, r, pageData{View: "password", CSRF: session.CSRF}, http.StatusOK)
+}
+
+func (s *server) password(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.authMu.Lock()
+	defer s.authMu.Unlock()
+	fail := func(message string) {
+		s.render(w, r, pageData{View: "password", CSRF: session.CSRF, Error: message}, http.StatusUnprocessableEntity)
+	}
+	admin := s.store.Snapshot().Admin
+	valid, err := auth.VerifyPassword(admin.PasswordHash, r.PostForm.Get("current_password"))
+	if err != nil {
+		s.logger.Error("password verification failed", "error", err)
+		http.Error(w, "Unable to change password", http.StatusInternalServerError)
+		return
+	}
+	if !valid {
+		fail("Current password is incorrect.")
+		return
+	}
+	next := r.PostForm.Get("new_password")
+	if next != r.PostForm.Get("confirm_password") {
+		fail("New passwords do not match.")
+		return
+	}
+	if next == r.PostForm.Get("current_password") {
+		fail("Choose a different password from the current password.")
+		return
+	}
+	hash, err := auth.HashPassword(next)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	if err := s.store.SaveAdmin(config.Admin{PasswordHash: hash}); err != nil {
+		s.logger.Error("saving administrator password failed", "error", err)
+		fail("Unable to save the password. Check server storage and try again.")
+		return
+	}
+	s.sessions.InvalidateAll()
+	if s.createSession(w) {
+		s.redirect(w, r, "/")
+	}
+}
+
+func (s *server) logout(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err == nil {
+		s.sessions.Delete(cookie.Value)
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", HttpOnly: true, Secure: s.secureCookies, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	s.redirect(w, r, "/login")
+}
+
+func (s *server) data(session auth.Session) pageData {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	settings := s.store.Snapshot().Protect
+	hasPassword := settings.Password != ""
+	settings.Password = ""
+	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
+		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered}
+	if !s.discoveredAt.IsZero() {
+		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
+	}
+	return data
+}
+
+func (s *server) home(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.render(w, r, s.data(session), http.StatusOK)
+}
+
+func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.mu.Lock()
+	previous := s.store.Snapshot().Protect
+	settings := config.Protect{Host: r.PostForm.Get("host"), Username: r.PostForm.Get("username"),
+		Password: r.PostForm.Get("password"), InsecureTLS: r.PostForm.Get("insecure_tls") == "on"}
+	if settings.Password == "" {
+		settings.Password = previous.Password
+	}
+	settings, err := protect.Normalize(settings)
+	if err == nil && r.PostForm.Get("password") == "" && (settings.Host != previous.Host || settings.Username != previous.Username) {
+		err = errors.New("enter the Protect password when changing its console address or username")
+	}
+	if err == nil {
+		err = s.store.SaveProtect(settings)
+	}
+	if err == nil {
+		if s.client != nil {
+			s.client.Close()
+		}
+		s.client = nil
+		s.devices = nil
+		s.discovered = false
+		s.discoveredAt = time.Time{}
+	}
+	s.mu.Unlock()
+	data := s.data(session)
+	status := http.StatusOK
+	if err != nil {
+		s.logger.Warn("saving Protect configuration failed", "error", err)
+		data.Error = "Unable to save connection. " + err.Error()
+		data.Protect.Host = r.PostForm.Get("host")
+		data.Protect.Username = r.PostForm.Get("username")
+		data.Protect.InsecureTLS = r.PostForm.Get("insecure_tls") == "on"
+		status = http.StatusUnprocessableEntity
+	} else {
+		data.Notice = "Connection saved. Discover devices to test login and load your inventory."
+		if settings.InsecureTLS {
+			s.logger.Warn("Protect TLS certificate verification explicitly disabled")
+		}
+	}
+	s.render(w, r, data, status)
+}
+
+func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.mu.Lock()
+	settings := s.store.Snapshot().Protect
+	var err error
+	if s.client == nil {
+		s.client, err = protect.NewClient(settings)
+	}
+	client := s.client
+	s.mu.Unlock()
+	var devices []protect.Device
+	if err == nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		devices, err = client.Discover(ctx)
+	}
+	s.mu.Lock()
+	if err == nil && settings != s.store.Snapshot().Protect {
+		err = errors.New("connection settings changed; discover again")
+	}
+	if err == nil {
+		s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
+	}
+	s.mu.Unlock()
+	data := s.data(session)
+	status := http.StatusOK
+	if err != nil {
+		s.logger.Warn("Protect discovery failed", "error", err)
+		data.Error = err.Error()
+		status = http.StatusBadGateway
+	} else {
+		data.Notice = "Discovery complete. No playback was started."
+	}
+	s.render(w, r, data, status)
 }

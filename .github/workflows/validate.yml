@@ -157,7 +157,7 @@ jobs:
           platforms: linux/amd64
       - name: Container smoke test
         run: |
-          docker run -d --name smoke --read-only --cap-drop ALL --security-opt no-new-privileges go-template:ci
+          docker run -d --name smoke --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:rw,noexec,nosuid,size=1m,uid=65532,gid=65532,mode=0700 -e APP_ADMIN_PASSWORD=ci-only-bootstrap-password go-template:ci
           trap 'docker logs smoke; docker rm -f smoke' EXIT
           node scripts/container-smoke.mjs
       - run: node scripts/scan-image.mjs go-template:ci

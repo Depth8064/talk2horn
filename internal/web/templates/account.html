@@ -1,0 +1,26 @@
+{{define "login"}}
+<section class="account panel">
+  <p class="eyebrow">WELCOME TO YOUR PAGING CONSOLE</p><h1>Good to hear from you.</h1><p class="muted">Sign in to connect your console and manage your setup.</p>
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+  <form action="/login" method="post">
+    <label for="username">Username</label><input id="username" name="username" value="admin" required autocomplete="username">
+    <label for="password">Password</label><input id="password" name="password" type="password" required maxlength="1024" autocomplete="current-password">
+    <button type="submit">Sign in</button>
+  </form>
+  <p class="muted"><small>First time? Use the administrator password configured for this deployment. You will be asked to replace it.</small></p>
+</section>
+{{end}}
+
+{{define "password"}}
+<section class="account panel">
+  <p class="eyebrow">ADMINISTRATOR SECURITY</p><h1>Make it your own.</h1><p class="muted">Replace the bootstrap password before connecting Protect. Changing your password signs out all other sessions.</p>
+  {{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+  <form action="/password" method="post">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label for="current-password">Current password</label><input id="current-password" name="current_password" type="password" required maxlength="1024" autocomplete="current-password">
+    <label for="new-password">New password</label><input id="new-password" name="new_password" type="password" required minlength="16" maxlength="1024" autocomplete="new-password"><small>At least 16 characters. Choose a unique password.</small>
+    <label for="confirm-password">Confirm new password</label><input id="confirm-password" name="confirm_password" type="password" required minlength="16" maxlength="1024" autocomplete="new-password">
+    <button type="submit">Change password</button>
+  </form>
+</section>
+{{end}}

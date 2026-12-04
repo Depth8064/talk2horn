@@ -5,33 +5,41 @@ weight = 10
 <h2>Run locally</h2>
 <p>Install the Go version specified in <code>go.mod</code> (currently 1.27.4).
 GNU Make is optional; the commands in the Makefile can also be run directly.</p>
-<pre><code>make run
+<p>For Docker, follow the deployment guide. For local Bash development, choose a
+unique initial password (at least 16 characters):</p>
+<pre><code>read -rs -p "Initial admin password: " APP_ADMIN_PASSWORD
+export APP_ADMIN_PASSWORD
+APP_COOKIE_SECURE=false make run
 # In another terminal:
 curl http://localhost:8080/healthz</code></pre>
-<p>Visit <code>http://localhost:8080/</code> for the embedded starter page.
-Stop the server with Ctrl+C.</p>
+<p>Visit <code>http://localhost:8080/</code>, sign in as <code>admin</code>, and
+replace the initial password. Then save your Protect console address and local
+account credentials, and discover devices. Discovery is read-only and does not
+start playback. SIP, zones, and audio are not implemented yet.
+Stop the server with Ctrl+C. Native execution does not load .env automatically.</p>
 <h2>Configuration</h2>
 <p>The native binary reads exported environment variables, not dotenv files.</p>
 <table>
   <thead><tr><th>Variable</th><th>Default</th><th>Purpose</th></tr></thead>
   <tbody>
-    <tr><td>APP_ADDR</td><td>:8080</td><td>Listen host and numeric port (1–65535)</td></tr>
+    <tr><td>APP_ADDR</td><td>127.0.0.1:8080</td><td>Listen host and numeric port (1–65535); image uses :8080</td></tr>
     <tr><td>APP_LOG_LEVEL</td><td>info</td><td>debug, info, warn, or error</td></tr>
     <tr><td>APP_PORT</td><td>8080</td><td>Compose host port only</td></tr>
+    <tr><td>APP_DATA_DIR</td><td>data (image: /data)</td><td>Private persistent configuration directory</td></tr>
+    <tr><td>APP_ADMIN_PASSWORD</td><td>None</td><td>Required on fresh startup; never overwrites an existing administrator</td></tr>
+    <tr><td>APP_ADMIN_PASSWORD_FILE</td><td>None</td><td>Native/image secret-file alternative; do not set both password sources</td></tr>
+    <tr><td>APP_COOKIE_SECURE</td><td>true</td><td>Allow session cookies only over HTTPS; false only for explicit local HTTP development</td></tr>
   </tbody>
 </table>
 <pre><code>APP_ADDR=127.0.0.1:9000 APP_LOG_LEVEL=debug go run ./cmd/server</code></pre>
-<p>The native default binds all interfaces for container compatibility. Use a
-loopback address for local-only development. Compose exposes only loopback by default.</p>
-<h2>Make it yours</h2>
+<p>The native default is loopback-only; Compose also exposes only loopback.
+Use HTTPS and secure cookies for remote deployments. Forwarded headers are not
+implicitly trusted for cookie policy or login rate limiting.</p>
+<h2>Before paging</h2>
 <ol>
-  <li>Create a repository from this template and choose its visibility deliberately.</li>
-  <li>Change the module path with <code>go mod edit -module=github.com/OWNER/PROJECT</code>,
-    then update imports in <code>cmd/server/</code>.</li>
-  <li>Update the README, templates, docs titles and release project names.</li>
-  <li>Review the license and retain notices for any reused code.</li>
-  <li>Install Node 24, Make and a C compiler; run <code>make setup</code>, then
-    <code>make check</code>, <code>make docs</code>, and <code>docker compose up --build</code>.</li>
-  <li>Review repository Actions, branch protection, Dependabot, package visibility, and Pages settings.
-    Publishing remains disabled until explicitly enabled.</li>
+  <li>Confirm your console and Protect firmware and local-account permissions.</li>
+  <li>Use verified TLS where possible; enable the warned self-signed exception only deliberately.</li>
+  <li>Discover your speakers. Camera/chime inventory and speaker flags are not proof of working horn playback.</li>
+  <li>Protect the data directory and backups: Protect credentials must remain readable by the service.</li>
+  <li>Hardware audio validation and SIP implementation are later milestones. No successful page is claimed.</li>
 </ol>

@@ -35,17 +35,13 @@ test('health endpoint rejects mutations', async ({ request }) => {
   expect(response.headers().allow).toBe('GET, HEAD');
 });
 
-test('htmx receives escaped HTML fragments instead of full pages', async ({ request }) => {
-  const response = await request.get('/', {
-    params: { name: '<img src=x onerror=alert(1)>' },
-    headers: { 'HX-Request': 'true' },
-  });
+test('htmx receives an authenticated workspace fragment', async ({ request }) => {
+  const response = await request.get('/', { headers: { 'HX-Request': 'true' } });
 
   expect(response.status()).toBe(200);
   expect(response.headers().vary).toContain('HX-Request');
   const html = await response.text();
-  expect(html).toContain('&lt;img');
-  expect(html).not.toContain('<img');
+  expect(html).toContain('UniFi Protect');
   expect(html).not.toContain('<!doctype');
 });
 

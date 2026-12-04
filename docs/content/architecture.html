@@ -4,7 +4,9 @@ weight = 20
 +++
 <h2>Small packages with clear responsibilities</h2>
 <pre><code>cmd/server/       executable, signals, server lifecycle, health probe
-internal/config/  environment parsing and validation
+internal/config/  environment validation and private YAML persistence
+internal/auth/    password hashing, bounded sessions and login rate limits
+internal/protect/ cookie authentication and read-only inventory
 internal/web/     HTTP routes, escaped HTML layouts/partials, local assets
 tests/            unit/API/browser checks
 docs/contracts/   canonical behavioral contracts, unpublished by default
@@ -17,7 +19,9 @@ Add domain packages when actual requirements arrive; do not start with generic
 repository, service, or dependency-injection abstractions.</p>
 <h2>Runtime contract</h2>
 <ul>
-  <li><code>GET /</code> serves an embedded page; no working-directory assumptions.</li>
+  <li><code>GET /</code> requires an administrator session and completed password replacement.</li>
+  <li><code>/login</code>, <code>/password</code>, and <code>/logout</code> implement the administrator lifecycle.</li>
+  <li>Protect settings and discovery are authenticated POST operations with form tokens.</li>
   <li><code>GET /healthz</code> returns <code>{"status":"ok"}</code>.
     It is process liveness, not a dependency readiness check.</li>
   <li>Unsupported paths return 404; unsupported methods return 405.</li>
@@ -25,25 +29,31 @@ repository, service, or dependency-injection abstractions.</p>
   <li>HTTP timeouts bound slow clients; SIGINT/SIGTERM allow up to ten seconds for shutdown.</li>
   <li>The <code>-healthcheck</code> flag probes the configured address with a three-second timeout.</li>
 </ul>
-<h2>Deliberate omissions</h2>
-<p>No database, authentication, scheduler, telemetry service, or frontend toolchain
-is preselected. There are no protected routes yet. Before adding sensitive data
-or administrative operations, add authentication, authorization, request limits,
-and appropriate tests. Review the starter Content Security Policy before adding
-scripts, styles, or remote assets.</p>
+<h2>State and boundaries</h2>
+<p>A single administrator is bootstrapped from a deployment secret and must change
+it before setup. Passwords use salted PBKDF2-HMAC-SHA256 hashes; in-memory sessions
+expire after 12 hours and do not survive restart. Cookie security is explicit:
+HTTPS-only by default, with a local-HTTP development exception.</p>
+<p>Private YAML settings hold the administrator hash and recoverable Protect
+credentials. Writes use restricted temporary files and destination replacement
+before updating memory; filesystem crash guarantees differ by platform.
+Only one process may use a data directory. No database or multi-instance coordination
+is provided. SIP, zones, audio encoding, and horn playback are not implemented.</p>
 <h2>Server-driven UI</h2>
 <p>Go owns business rules and renders embedded html/template layouts and partials.
 htmx is a pinned local script: it requests server-rendered fragments and swaps
 them into the page. Small JS modules handle browser-only behavior, such as
 request error feedback. No client framework, bundler, or Node server is required
-at runtime. The example form also works as ordinary navigation without JS.</p>
+at runtime. Setup forms also work as ordinary navigation without JS.</p>
 <p>Templates parse when the handler is constructed; invalid templates fail startup.
 Rendering is buffered before headers are committed. Untrusted values stay escaped.
 Full-page and fragment responses vary by htmx headers to avoid cache confusion.
 htmx eval, script injection, and external requests are disabled. The CSP allows
 only local scripts/styles/connections. Cross-origin protection rejects unsafe
-cross-origin requests; it is not authentication or authorization. The current
-example uses read-only GET and introduces no stored mutations.</p>
+cross-origin requests; it complements session authorization and explicit mutation
+tokens. Discovery reads the firmware-dependent bootstrap speaker/camera/chime
+collections, rejects redirects, bounds responses, and refreshes authentication
+at most once after a 401/403. No talkback session is created.</p>
 <h2>Reference projects</h2>
 <p>The structure follows patterns found in
 <a href="https://github.com/mstrhakr/network-list-sync">network-list-sync</a>,

@@ -28,12 +28,18 @@ needed: a wrapper would only delegate to Make, never maintain a second test list
 to reuse an unrelated existing listener. Two workers bound memory use; tests
 do not retry failures. Reports and failure traces are local ignored artifacts.
 Node unit tests use the built-in runner; HTTP and browser tests use Playwright.</p>
+<p>Each Playwright invocation uses a fresh temporary data directory, performs
+the initial password replacement, and shares a test-only session between
+isolated browser contexts. Teardown removes that invocation's settings and
+browser state. Tests never use the developer's data directory or real console
+credentials. Go tests separately cover bootstrap restrictions and restart persistence.</p>
 <p>Go tests use the standard testing and httptest packages. Add table-driven
 configuration tests and handler tests near the implementation. For an individual
 package, run <code>go test -race ./internal/web</code>.</p>
 <h2>Dependencies and updates</h2>
-<p>The service uses only the Go standard library, so there is no <code>go.sum</code>
-yet. Use <code>go get module@version</code> and <code>go mod tidy</code> when adding
+<p>The service uses the maintained stable <code>go.yaml.in/yaml/v3</code> module
+for private settings; v4 was still prerelease during selection.
+Use <code>go get module@version</code> and <code>go mod tidy</code> when adding
 dependencies, and commit both module files. Docker copies both automatically.</p>
 <p>Dependabot checks Go modules/toolchain, npm, GitHub Actions references in
 workflows, and Dockerfile base images. Weekly version updates group minor and

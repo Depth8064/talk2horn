@@ -1,4 +1,40 @@
-# Baseline Verification
+# Verification
+
+## talk2horn Web Setup: 2026-12-02
+
+Executed locally on native Windows amd64 with Go 1.27.4, GCC, Node 26.7.0,
+Playwright 1.65.0, htmx 2.0.11, and checksum-verified Hugo 0.169.0.
+Node 24 remains the declared/CI toolchain; this local run is not Node 24 evidence.
+GNU Make was invoked as the installed `mingw32-make.exe`, using Git Bash.
+
+- `make check`: passed vet, race-enabled tests in all five Go packages,
+  formatting, build, 14 Node unit tests, 6 HTTP tests, 20 browser tests,
+  embedded-asset verification, and all 3 contract structure checks.
+- Browser projects: Chromium, Firefox, WebKit, and mobile Chromium emulation;
+  settings forms also passed with JavaScript disabled.
+- `make check-workflows`: workflow policy and actionlint passed.
+- `make check-security`: npm audit and govulncheck reported no vulnerabilities.
+- `make docs`: passed. The contract-inclusive Hugo build also passed.
+- `docker compose config --quiet`: passed with test-only bootstrap input.
+- Desktop and 390px mobile layouts inspected in a real browser. Initial login,
+  forced password replacement, and sign-in with the replacement after process
+  restart were exercised against isolated test settings.
+- Go tests use simulated HTTPS consoles for cookies/CSRF, speaker/camera/chime
+  discovery, TLS opt-in, redirects, malformed responses, and bounded refresh.
+  Auth/settings tests cover restart persistence, old-environment non-reset,
+  session invalidation, mutation protection, and secret/rendering boundaries.
+- A race-enabled run exposed a lifecycle test timing issue: expensive bootstrap
+  hashing was inside its shutdown timer. The fixture now initializes credentials
+  before that timer; the final full run passed.
+
+`make check-container` was attempted but could not build or scan: Docker
+Desktop's Linux engine was unavailable. Container runtime permissions/health
+and image vulnerability results are therefore **not verified** for this change.
+No native Linux/macOS feature run, hosted feature-branch CI, real Protect console,
+physical horn, SIP registration, live audio, publication, or release was tested.
+SIP, audio encoding, zone management, and playback are not implemented.
+
+## Inherited Upstream Baseline
 
 > Inherited upstream evidence: the records below describe `mstrhakr/go-template`,
 > not verification of this new repository or of talk2horn. New local bootstrap

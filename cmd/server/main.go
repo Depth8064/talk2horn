@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/mstrhakr/go-template/internal/config"
-	"github.com/mstrhakr/go-template/internal/web"
+	"github.com/Depth8064/talk2horn/internal/config"
+	"github.com/Depth8064/talk2horn/internal/web"
 )
 
 var (
@@ -51,9 +51,13 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	handler, err := web.Handler(cfg, logger)
+	if err != nil {
+		return fmt.Errorf("initialize web application: %w", err)
+	}
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           web.Handler(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      15 * time.Second,

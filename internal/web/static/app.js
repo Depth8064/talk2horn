@@ -6,11 +6,18 @@ document.addEventListener('htmx:beforeRequest', () => {
   }
 });
 
+document.addEventListener('htmx:beforeSwap', event => {
+  if ([422, 502].includes(event.detail.xhr.status)) {
+    event.detail.shouldSwap = true;
+    event.detail.isError = false;
+  }
+});
+
 for (const event of ['htmx:responseError', 'htmx:sendError', 'htmx:timeout']) {
   document.addEventListener(event, () => {
     const error = document.querySelector('#request-error');
     if (error) {
-      error.textContent = 'Unable to update the greeting. Please try again.';
+      error.textContent = 'Unable to complete the request. Reload to check the saved state, then try again.';
       error.hidden = false;
     }
   });

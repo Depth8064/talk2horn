@@ -5,21 +5,23 @@ receives SIP paging calls and streams audio to configured horn zones.
 The selected audio backend is a separately packaged FFmpeg executable, with
 Docker-first deployment; no custom or pure-Go AAC encoder is planned for v1.
 
-**Status: repository bootstrap and feasibility planning only.** SIP registration,
-horn discovery, audio encoding, and paging are not implemented. See the
+**Status: authenticated web setup and read-only Protect discovery.** Sign in,
+replace the bootstrap password, save a Protect connection, and discover its
+speakers, cameras, and chimes. SIP registration, audio encoding, zones, and
+paging are not implemented. See the
 [investigation and implementation plan](docs/implementation-plan.md) for
 corrections to the initial handoff, recommendations, milestones, and open decisions.
 
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)
 at `f281859b8c912ab7e251c7b2a6ddcaf6e663393b`, retaining its license and working
-web-service baseline. The instructions below describe that **inherited starter**,
-not a completed paging daemon. Its module path, web UI, delivery configuration,
-and historical verification remain unchanged pending project adaptation.
+web-service baseline. Historical template verification is not application or
+hardware verification. The [web contract](docs/contracts/web.md) separates
+owner choices, implementation defaults, and verification.
 
-## Inherited template
+## Foundation
 
-A small Go web application foundation: one executable, standard-library Go,
+A small Go web application: one executable, Go with maintained YAML support,
 escaped HTML templates, local htmx, and small browser JS modules. Node is used
 for development/testing only; no Node production server or frontend bundler.
 
@@ -28,13 +30,18 @@ for development/testing only; no Node production server or frontend bundler.
 Install Go **1.27.4** (see `go.mod`), then:
 
 ```sh
-go run ./cmd/server
+# Bash: choose a unique bootstrap password (at least 16 characters).
+read -rs -p "Initial admin password: " APP_ADMIN_PASSWORD; export APP_ADMIN_PASSWORD
+APP_COOKIE_SECURE=false go run ./cmd/server
 curl http://localhost:8080/healthz
 ```
 
-Open <http://localhost:8080/>. Set `APP_ADDR=127.0.0.1:9000` to change the
-listener and `APP_LOG_LEVEL=debug` to adjust JSON logging. The default listener
-binds all interfaces; use loopback for local-only development.
+Open <http://localhost:8080/>, sign in as `admin`, and replace the initial password.
+`APP_COOKIE_SECURE=false` is for local HTTP only; leave it true behind HTTPS.
+On PowerShell, set `$env:APP_ADMIN_PASSWORD` and `$env:APP_COOKIE_SECURE` before
+running `go run .\cmd\server`.
+Set `APP_ADDR=127.0.0.1:9000` to change the listener and `APP_LOG_LEVEL=debug`
+to adjust JSON logging. The native default is loopback-only.
 The service validates configuration and shuts down gracefully on SIGINT/SIGTERM.
 
 ## Develop
@@ -64,7 +71,9 @@ Make is optional; see the Makefile for equivalent Go commands.
 
 ```text
 cmd/server/       process wiring, lifecycle, health probe
-internal/config/  validated environment configuration
+internal/config/  validated environment configuration and durable YAML settings
+internal/auth/    password hashing, bounded sessions and login rate limits
+internal/protect/ authenticated read-only console discovery
 internal/web/     HTTP handlers, HTML layouts/partials, embedded assets
 tests/            JS/unit, API, desktop/mobile browser regressions
 scripts/          test, security, CI/release and repository setup helpers
@@ -74,10 +83,10 @@ docs/             self-contained Hugo documentation site
 ```
 
 Keep application logic in focused `internal` packages as requirements emerge.
-No database, authentication, scheduler, or client-rendering framework is imposed.
+No database, scheduler, or client-rendering framework is required.
 Go owns business rules and escaped HTML; htmx owns server-driven updates; small
-JS modules own browser-local behavior. The greeting form demonstrates this and
-still works with JS disabled. See the [contract guide](docs/contracts/README.md).
+JS modules own browser-local behavior. Setup forms also work with JS disabled.
+See the [contract guide](docs/contracts/README.md).
 The structure draws on network-list-sync, audplexus, and PrintMaster patterns;
 no application code was copied.
 
@@ -85,6 +94,7 @@ no application code was copied.
 
 ```sh
 cp .env.example .env
+# Edit .env: set APP_ADMIN_PASSWORD to a unique 16+ character password.
 docker compose up --build -d
 docker compose logs -f
 docker compose down
@@ -94,7 +104,15 @@ Compose binds `127.0.0.1:8080` by default. Change `APP_PORT` in `.env` for its
 host port; native Go execution reads exported variables, not `.env`.
 The image is multistage, non-root, and includes a built-in health probe. Compose
 uses a read-only filesystem and drops Linux capabilities. Put a TLS reverse
-proxy in front of any remotely accessible deployment.
+proxy in front of any remotely accessible deployment and set
+`APP_COOKIE_SECURE=true`. The named data volume retains the changed password
+hash and Protect credentials across restarts. Removing it resets setup.
+
+Protect certificate verification is enabled by default; self-signed consoles
+require an explicitly warned exception in the UI or a trusted certificate.
+Protect credentials are stored in plaintext in the private data volume, not in
+browser storage. Restrict its access and backups. Never share a data directory
+between running instances.
 
 ## Documentation
 

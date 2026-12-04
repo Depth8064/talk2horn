@@ -1,5 +1,6 @@
 FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:5e8afd493a7124a8586e134d9b532731161d4b9becf9dee5a5956b107426f93d AS build
 WORKDIR /src
+RUN mkdir -m 0700 /data
 COPY go.* ./
 RUN go mod download
 COPY . .
@@ -14,6 +15,9 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /server /server
+COPY --from=build --chown=65532:65532 /data /data
+ENV APP_ADDR=:8080 APP_DATA_DIR=/data
+VOLUME ["/data"]
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/server", "-healthcheck"]

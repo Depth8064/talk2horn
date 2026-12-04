@@ -1,11 +1,47 @@
 {{define "home"}}
-<form action="/" method="get" hx-get="/" hx-target="#greeting" hx-swap="innerHTML" hx-disabled-elt="find button">
-  <label for="name">Name</label>
-  <div class="fields">
-    <input id="name" name="name" value="{{.Name}}" maxlength="100" autocomplete="given-name">
-    <button type="submit">Greet</button>
+<div class="page-heading"><div><p class="eyebrow">YOUR PAGING BRIDGE</p><h1>Connect your space.</h1><p class="muted">Bring your Protect devices into view. Paging comes next.</p></div><span class="badge">Setup &amp; discovery</span></div>
+<div id="workspace">{{template "workspace" .}}</div>
+{{end}}
+
+{{define "workspace"}}
+{{if .Error}}<div class="notice error" role="alert">{{.Error}}</div>{{end}}
+{{if .Notice}}<div class="notice success" role="status">{{.Notice}}</div>{{end}}
+<div class="summary-grid">
+  <section class="summary"><p class="eyebrow">PROTECT CONSOLE</p><strong>{{if .SavedHost}}{{.SavedHost}}{{else}}Not configured{{end}}</strong><span>{{if .Discovered}}Inventory loaded{{else if .SavedHost}}Saved · not verified{{else}}Add your console below{{end}}</span></section>
+  <section class="summary"><p class="eyebrow">DISCOVERED DEVICES</p><strong>{{if .Discovered}}{{len .Devices}}{{else}}—{{end}}</strong><span>{{if .LastDiscovery}}Updated {{.LastDiscovery}}{{else}}Run discovery to load devices{{end}}</span></section>
+  <section class="summary"><p class="eyebrow">LIVE PAGING</p><strong>Not available yet</strong><span>Zones, audio tests, and SIP are next</span></section>
+</div>
+<section class="panel" aria-labelledby="connection-heading">
+  <div class="panel-heading"><div><p class="eyebrow">01 / CONNECTION</p><h2 id="connection-heading">UniFi Protect</h2></div><span class="badge subtle">Local access</span></div>
+  <p class="muted">Use a dedicated local Protect account. Saved passwords stay on this server and are never sent back to your browser.</p>
+  <form action="/settings/protect" method="post" hx-post="/settings/protect" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="form-grid">
+      <div><label for="host">Console address</label><input id="host" name="host" value="{{.Protect.Host}}" placeholder="https://192.168.1.1" required maxlength="2048" autocomplete="off"><small>HTTPS host or IP, with an optional port.</small></div>
+      <div><label for="protect-username">Protect username</label><input id="protect-username" name="username" value="{{.Protect.Username}}" required maxlength="256" autocomplete="off"></div>
+      <div class="full"><label for="protect-password">Protect password</label><input id="protect-password" name="password" type="password" maxlength="1024" autocomplete="new-password" {{if not .HasPassword}}required{{end}}><small>{{if .HasPassword}}Leave blank to keep the saved password for the same address and username.{{else}}Saved in the private server configuration. Protect the data volume and backups.{{end}}</small></div>
+    </div>
+    <label class="checkbox"><input type="checkbox" name="insecure_tls" {{if .Protect.InsecureTLS}}checked{{end}}>Skip Protect certificate verification</label>
+    <p class="warning">Leave verification enabled when possible. Skipping it permits an attacker on the network to impersonate your console.</p>
+    <div class="actions"><button type="submit">Save connection</button><span class="muted">Saving does not contact the console.</span></div>
+  </form>
+</section>
+<section class="panel" aria-labelledby="devices-heading">
+  <div class="panel-heading"><div><p class="eyebrow">02 / INVENTORY</p><h2 id="devices-heading">Protect devices</h2></div>
+    <form action="/protect/discover" method="post" hx-post="/protect/discover" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="csrf" value="{{.CSRF}}"><button class="secondary" type="submit" {{if not .SavedHost}}disabled{{end}}>Discover devices</button>
+    </form>
   </div>
-</form>
-<section id="greeting" aria-label="Greeting" role="status" aria-live="polite">{{template "greeting" .}}</section>
-<p id="request-error" role="alert" hidden></p>
+  <p class="muted">Discovery reads speakers, cameras, and chimes. Being listed does not confirm talkback support. No sound will play.</p>
+  {{if .Discovered}}{{if .Devices}}
+  <div class="device-grid">
+    {{range .Devices}}<article class="device">
+      <div class="device-heading"><span class="device-icon" aria-hidden="true">{{if eq .Resource "speakers"}}SP{{else if eq .Resource "cameras"}}CA{{else}}CH{{end}}</span><div><h3>{{if .Name}}{{.Name}}{{else}}Unnamed device{{end}}</h3><span class="muted">{{.Resource}}{{if .State}} · {{.State}}{{end}}</span></div></div>
+      <dl><dt>Device ID</dt><dd><code>{{.ID}}</code></dd><dt>Model</dt><dd>{{if .Type}}{{.Type}}{{else if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>MAC</dt><dd>{{if .MAC}}{{.MAC}}{{else}}Unknown{{end}}</dd><dt>Address</dt><dd>{{if .Host}}{{.Host}}{{else}}Unknown{{end}}</dd><dt>Speaker flag</dt><dd>{{.SpeakerStatus}}</dd></dl>
+    </article>{{end}}
+  </div>
+  {{else}}<div class="empty"><h3>No devices in the returned collections</h3><p>Check device adoption and the account's Protect permissions.</p></div>{{end}}
+  {{else}}<div class="empty"><span class="empty-mark" aria-hidden="true">↗</span><h3>Your devices will appear here</h3><p>Save a connection, then discover your Protect inventory.</p></div>{{end}}
+</section>
+<p id="request-error" class="notice error" role="alert" hidden></p>
 {{end}}

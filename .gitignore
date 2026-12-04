@@ -40,3 +40,4 @@ go.work.sum
 /playwright-report/
 /test-results/
 /dist/
+/data/

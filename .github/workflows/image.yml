@@ -66,7 +66,7 @@ jobs:
             COMMIT=${{ inputs.sha }}
             BUILD_DATE=${{ steps.metadata.outputs.date }}
       - run: |
-          docker run -d --name smoke --read-only --cap-drop ALL --security-opt no-new-privileges release-candidate:build
+          docker run -d --name smoke --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /data:rw,noexec,nosuid,size=1m,uid=65532,gid=65532,mode=0700 -e APP_ADMIN_PASSWORD=ci-only-bootstrap-password release-candidate:build
           trap 'docker logs smoke; docker rm -f smoke' EXIT
           node scripts/container-smoke.mjs
           node scripts/scan-image.mjs release-candidate:build
