@@ -183,13 +183,21 @@ func (c *Client) discover(ctx context.Context) ([]Device, int, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, response.StatusCode, fmt.Errorf("Protect discovery returned HTTP %d", response.StatusCode)
 	}
+	const maxDiscoveryBytes = 4 << 20
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxDiscoveryBytes+1))
+	if err != nil {
+		return nil, 0, errors.New("unable to read Protect discovery document")
+	}
+	if len(body) > maxDiscoveryBytes {
+		return nil, 0, errors.New("Protect discovery document exceeds the 4 MiB limit")
+	}
 	var data map[string]json.RawMessage
-	decoder := json.NewDecoder(io.LimitReader(response.Body, 4<<20))
+	decoder := json.NewDecoder(bytes.NewReader(body))
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return nil, 0, errors.New("Protect returned an invalid discovery document")
 	}
 	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return nil, 0, errors.New("Protect discovery document contains trailing or oversized data")
+		return nil, 0, errors.New("Protect discovery document contains trailing data")
 	}
 	var devices []Device
 	seen := make(map[string]bool)

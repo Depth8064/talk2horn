@@ -105,3 +105,38 @@ func TestTLSRedirectAndDocumentFailures(t *testing.T) {
 		t.Fatal("followed console redirect", err)
 	}
 }
+
+func TestDiscoveryBodySizeBoundary(t *testing.T) {
+	const limit = 4 << 20
+	const document = `{"speakers":[]}`
+	atLimit := document + strings.Repeat(" ", limit-len(document))
+	for _, test := range []struct {
+		name    string
+		body    string
+		wantErr bool
+	}{
+		{"at limit", atLimit, false},
+		{"one byte over", atLimit + " ", true},
+		{"trailing document past limit", atLimit + "{}", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "token", Path: "/"})
+					return
+				}
+				io.WriteString(w, test.body)
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "pager", Password: "secret", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_, err = client.Discover(context.Background())
+			if (err != nil) != test.wantErr {
+				t.Fatalf("discovery error = %v, wantErr %v", err, test.wantErr)
+			}
+		})
+	}
+}

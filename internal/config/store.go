@@ -11,6 +11,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const maxSettingsBytes = 64 << 10
+
 type Admin struct {
 	PasswordHash string `yaml:"password_hash"`
 	MustChange   bool   `yaml:"must_change_password"`
@@ -51,10 +53,10 @@ func OpenStore(directory string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("inspect settings: %w", err)
 	}
-	if info.Size() > 64<<10 {
+	if info.Size() > maxSettingsBytes {
 		return nil, errors.New("settings exceed the 64 KiB limit")
 	}
-	decoder := yaml.NewDecoder(io.LimitReader(file, 64<<10))
+	decoder := yaml.NewDecoder(io.LimitReader(file, maxSettingsBytes))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&store.settings); err != nil {
 		return nil, errors.New("settings must contain valid YAML with supported keys")
@@ -88,6 +90,9 @@ func (s *Store) update(change func(*Settings)) error {
 	data, err := yaml.Marshal(next)
 	if err != nil {
 		return fmt.Errorf("encode settings: %w", err)
+	}
+	if len(data) > maxSettingsBytes {
+		return errors.New("settings exceed the 64 KiB limit")
 	}
 	file, err := os.CreateTemp(filepath.Dir(s.path), ".config-*")
 	if err != nil {

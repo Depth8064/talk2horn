@@ -78,12 +78,16 @@ exist yet.
 - Fresh startup without a bootstrap secret fails clearly.
 - The bootstrap login cannot read or change Protect settings before replacement.
 - Restart with the old environment value does not reset a changed password.
+- An initialized Compose deployment can restart without the bootstrap value.
+- Settings exceeding 64 KiB are rejected without changing disk or memory state.
 - Missing/incorrect mutation tokens and cross-origin POSTs are rejected.
 - Password replacement invalidates existing sessions; logout cannot reuse one.
 - Saving a Protect password never returns it in HTML; changing host requires
   explicitly providing credentials.
 - A simulated HTTPS console returns speakers, cameras, and chimes without any
   talkback requests; one expired session is refreshed, persistent refusal stops.
+- Discovery accepts a valid document up to 4 MiB and rejects larger responses,
+  including trailing data beyond the boundary.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
 

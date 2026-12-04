@@ -14,6 +14,9 @@ and cookie policy. Sign in as <code>admin</code> and replace the bootstrap passw
 The changed hash, forced-change state, and Protect connection are retained in a
 named volume at <code>/data</code>; restarting with the old environment value
 does not reset the password. Do not remove the volume to update the application.</p>
+<p>After replacing the bootstrap password, you may remove its value from
+<code>.env</code>. Compose passes an empty value and the initialized application
+restarts normally; a fresh data volume still requires a bootstrap secret.</p>
 <p>
 The multistage image contains a static binary and CA certificates, runs as
 UID/GID 65532, and provides a built-in health check. Compose uses a read-only
