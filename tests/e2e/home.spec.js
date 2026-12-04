@@ -194,9 +194,21 @@ test('inventory filter is server-driven and survives workspace updates', async (
 
 test('sanitized diagnostics copy handles clipboard and request failures', async ({ page, baseURL }) => {
   await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    let requestPending = false;
+    window.fetch = (...args) => {
+      requestPending = true;
+      return fetch(...args).finally(() => { requestPending = false; });
+    };
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: { writeText: async value => { window.copiedDiagnostics = value; } },
+      value: {
+        write: async items => {
+          if (!requestPending) throw new Error('Clipboard write must precede the fetch response');
+          const data = await items[0].getType('text/plain');
+          window.copiedDiagnostics = await data.text();
+        },
+      },
     });
   });
   await page.route(new URL('/', baseURL).href, route => route.fulfill({

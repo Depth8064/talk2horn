@@ -46,14 +46,17 @@ document.addEventListener('click', async event => {
   const status = document.querySelector('[data-diagnostics-status]');
   button.disabled = true;
   try {
-    if (!navigator.clipboard?.writeText) {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
       throw new Error('Clipboard unavailable');
     }
-    const response = await fetch(button.dataset.copyDiagnostics, { credentials: 'same-origin' });
-    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
-      throw new Error('Diagnostics unavailable');
-    }
-    await navigator.clipboard.writeText(await response.text());
+    const report = (async () => {
+      const response = await fetch(button.dataset.copyDiagnostics, { credentials: 'same-origin' });
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
+        throw new Error('Diagnostics unavailable');
+      }
+      return new Blob([await response.text()], { type: 'text/plain' });
+    })();
+    await navigator.clipboard.write([new ClipboardItem({ 'text/plain': report })]);
     status.setAttribute('role', 'status');
     status.textContent = 'Sanitized diagnostics copied. Review the report before sharing.';
   } catch {

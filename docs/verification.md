@@ -1,5 +1,23 @@
 # Verification
 
+## PR #7 Clipboard Review Correction: 2026-12-04
+
+Copilot review identified that awaiting diagnostics before calling `writeText`
+loses Safari's clipboard user gesture. The click handler now calls `write`
+immediately with a promise-backed plain-text `ClipboardItem`.
+
+- `npm run test:e2e -- --grep "sanitized diagnostics"`: passed in all four
+  browser projects. The clipboard mock rejects writes after the fetch response
+  and reads the native ClipboardItem's resolved payload. An initial microtask
+  gesture mock failed because microtasks can run between event listeners; it was
+  replaced with the explicit response-order check.
+- `make check`: passed, including all 36 browser tests.
+- PR CI run `47408823319` passed on the preceding feature head, including native
+  platform and container checks. The review correction awaits fresh hosted CI.
+
+Real operator clipboard permission behavior remains untested. Download remains
+available when browser capabilities, permissions or transport prevent copying.
+
 ## Device Labels And Sanitized Diagnostics: 2026-12-04
 
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
