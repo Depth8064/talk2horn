@@ -76,6 +76,18 @@ reported type, firmware, adoption/connection flags and state. Missing fields are
 shown as Unknown, not inferred from other metadata. This is a safe selection of
 known fields, not a raw console response. Do not share passwords, cookies, keys,
 or full bootstrap documents while troubleshooting.</p>
+<p>When a device has no usable reported name, its heading uses the model and
+last six device-ID characters, marked as a generated label. This does not invent
+or recover an upstream name. Expand <strong>Console diagnostics</strong> for
+the model, Protect version and reported firmware when available. Reported
+firmware is not independently verified as the UniFi OS version.</p>
+<p><strong>Copy sanitized diagnostics</strong> or <strong>Download diagnostics</strong>
+exports the last successful cached inventory, including hidden devices, without
+a new console request. The JSON includes capture time, versions, capability
+metadata and whether a nonblank name was reported. It omits names, device IDs,
+MACs, addresses, account data and tokens. Empty strings/nulls mean unavailable
+metadata. Clipboard access may require HTTPS or browser permission; downloading
+still works without JavaScript. Review the remaining metadata before sharing.</p>
 <p>Inventory visibility is not paging eligibility. Camera paging is out of scope;
 a model allowlist and any future cross-device synchronization policy require
 separate implementation and validation.</p>

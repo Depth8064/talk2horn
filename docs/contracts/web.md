@@ -67,6 +67,17 @@ Expose allowlisted per-device diagnostics: collection, model key, type, firmware
 reported adoption/connection flags and state. Absent metadata remains unknown;
 do not expose raw bootstrap documents, account data, keys or session secrets.
 This filter is not a paging allowlist. Camera paging is outside the current scope.
+Prefer a nonblank reported device name; otherwise generate a clearly labeled
+model plus short-ID fallback without inventing a name from unverified fields.
+Offer an authenticated, read-only JSON diagnostics download and optional copy
+action using the last successful cached inventory, including filtered devices.
+Whitelist console model, Protect version, reported firmware and device
+capability metadata. Report whether a usable name exists, not the name itself.
+Omit device names/IDs/MACs/addresses, console names/addresses, account data and
+session secrets. Preserve unknown booleans as null and an empty device list as
+an array. Show the capture time; this is not a live connectivity check.
+Clear diagnostics with saved connection changes. Clipboard failure is visible,
+with a download alternative. Review sanitized metadata before sharing it.
 
 Use a private cookie jar and bounded requests, reject redirects, and retry an
 authenticated 401/403 at most once after reauthentication. Never arm talkback
@@ -157,6 +168,11 @@ exist yet.
 - False speaker flags are hidden by default; unknown/true remain visible.
   Show all restores hidden devices without another console request. Diagnostic
   output preserves unknown/false distinctions and never exposes raw secrets.
+- Missing/blank names get visibly generated model/short-ID labels, not guessed
+  upstream names. Authenticated downloads include all cached devices and omit
+  names/IDs/addresses/credentials; empty reports use an array, not null.
+- Copy failure shows a download alternative. Export does not contact the console,
+  and saving connection settings invalidates the cached report.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
 - Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
   not create repeated candidates. Socket errors and overlapping searches are visible.

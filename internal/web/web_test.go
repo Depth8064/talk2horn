@@ -220,7 +220,7 @@ func TestProtectPersistenceAndSecretBoundary(t *testing.T) {
 
 func TestDiscoveryUI(t *testing.T) {
 	var logins, inventories atomic.Int32
-	var allNo atomic.Bool
+	var inventoryMode atomic.Int32
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/auth/login":
@@ -230,11 +230,15 @@ func TestDiscoveryUI(t *testing.T) {
 		case "/proxy/protect/api/bootstrap":
 			inventories.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			if allNo.Load() {
+			if inventoryMode.Load() == 2 {
+				io.WriteString(w, `{"speakers":[]}`)
+				return
+			}
+			if inventoryMode.Load() == 1 {
 				io.WriteString(w, `{"speakers":[{"id":"explicit-no-horn","type":"AI Horn Speaker","featureFlags":{"hasSpeaker":false}}]}`)
 				return
 			}
-			io.WriteString(w, `{"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":false,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
+			io.WriteString(w, `{"nvr":{"marketName":"UNVR-Pro","version":"7.4.114","firmwareVersion":"4.4.0","name":"private-console-name","host":"private-console-address","accessKey":"private-console-key"},"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":false,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","name":"private-camera-name","mac":"private-camera-mac","host":"private-camera-address","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -242,7 +246,13 @@ func TestDiscoveryUI(t *testing.T) {
 	}))
 	defer console.Close()
 	b := newBrowser(t)
+	if got := b.request("GET", "/protect/diagnostics", nil, nil); got.Header().Get("Location") != "/login" {
+		t.Fatal("diagnostics accessible without application sign-in")
+	}
 	b.unlock()
+	if got := b.request("GET", "/protect/diagnostics", nil, nil); got.Code != http.StatusUnprocessableEntity {
+		t.Fatal("diagnostics claimed an inventory before discovery")
+	}
 	token := csrf(t, b.request("GET", "/", nil, nil))
 	saved := b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
 	form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
@@ -265,6 +275,45 @@ func TestDiscoveryUI(t *testing.T) {
 		strings.Contains(got.Body.String(), "private-session") || strings.Contains(got.Body.String(), "private-diagnostic-secret") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
 	}
+	if !strings.Contains(got.Body.String(), "Device (ra-yes)") || !strings.Contains(got.Body.String(), "generated label") ||
+		!strings.Contains(got.Body.String(), "7.4.114") || !strings.Contains(got.Body.String(), "UNVR-Pro") {
+		t.Fatal("fallback labels or console diagnostics are missing")
+	}
+	beforeDiagnostics := inventories.Load()
+	diagnostics := b.request("GET", "/protect/diagnostics", nil, nil)
+	if diagnostics.Code != http.StatusOK || diagnostics.Header().Get("Content-Type") != "application/json" ||
+		diagnostics.Header().Get("Cache-Control") != "no-store" || !strings.Contains(diagnostics.Header().Get("Content-Disposition"), "attachment") {
+		t.Fatal("diagnostics download headers or response are incorrect")
+	}
+	var report struct {
+		CapturedAt time.Time           `json:"captured_at"`
+		Console    protect.ConsoleInfo `json:"console"`
+		Devices    []map[string]any    `json:"devices"`
+	}
+	if err := json.Unmarshal(diagnostics.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Devices) != 4 || report.CapturedAt.IsZero() || report.Console.ProtectVersion != "7.4.114" ||
+		report.Console.ReportedFirmwareVersion != "4.4.0" || inventories.Load() != beforeDiagnostics {
+		t.Fatal("diagnostics omitted filtered devices or fetched new inventory")
+	}
+	flags := map[any]int{}
+	for _, device := range report.Devices {
+		flags[device["has_speaker"]]++
+		for _, key := range []string{"id", "name", "mac", "host", "accessKey", "featureFlags"} {
+			if _, ok := device[key]; ok {
+				t.Fatalf("diagnostics included unapproved field %s", key)
+			}
+		}
+	}
+	if flags[nil] != 2 || flags[false] != 1 || flags[true] != 1 {
+		t.Fatal("diagnostics lost unknown/false/true speaker distinctions")
+	}
+	for _, private := range []string{"horn-id", "camera-no", "camera-yes", "unknown-chime", "private-", "test-protect-secret", "pager", "<img"} {
+		if strings.Contains(diagnostics.Body.String(), private) {
+			t.Fatalf("diagnostics leaked private data: %s", private)
+		}
+	}
 	all := b.request("GET", "/?devices=all", nil, nil)
 	if !strings.Contains(all.Body.String(), "camera-no") || !strings.Contains(all.Body.String(), "Showing 4 of 4") {
 		t.Fatal("Show all lost hidden devices")
@@ -276,11 +325,24 @@ func TestDiscoveryUI(t *testing.T) {
 	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), "camera-no") {
 		t.Fatal("inventory refresh lost the selected filter")
 	}
-	allNo.Store(true)
+	inventoryMode.Store(1)
 	form.Del("devices")
 	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), "All reported devices are hidden") ||
 		!strings.Contains(got.Body.String(), "Showing 0 of 1") || strings.Contains(got.Body.String(), "explicit-no-horn") {
 		t.Fatal("an explicit No was overridden by model or presented as empty inventory")
+	}
+	inventoryMode.Store(2)
+	if got := b.request("POST", "/protect/discover", form, nil); got.Code != http.StatusOK {
+		t.Fatal("empty inventory discovery failed")
+	}
+	if got := b.request("GET", "/protect/diagnostics", nil, nil); !strings.Contains(got.Body.String(), `"devices":[]`) {
+		t.Fatal("empty diagnostic inventory is not an array")
+	}
+	b.request("POST", "/settings/protect", url.Values{
+		"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"},
+	}, nil)
+	if got := b.request("GET", "/protect/diagnostics", nil, nil); got.Code != http.StatusUnprocessableEntity {
+		t.Fatal("connection save retained superseded diagnostics")
 	}
 }
 

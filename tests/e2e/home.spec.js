@@ -192,6 +192,40 @@ test('inventory filter is server-driven and survives workspace updates', async (
   await expect(page.locator('form[action="/settings/protect"] input[name="devices"]')).toHaveCount(0);
 });
 
+test('sanitized diagnostics copy handles clipboard and request failures', async ({ page, baseURL }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async value => { window.copiedDiagnostics = value; } },
+    });
+  });
+  await page.route(new URL('/', baseURL).href, route => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html><head><script src="/static/app.js" defer></script></head><body>
+      <button data-copy-diagnostics="/protect/diagnostics">Copy sanitized diagnostics</button>
+      <a href="/protect/diagnostics" download="talk2horn-diagnostics.json">Download diagnostics</a>
+      <p data-diagnostics-status role="status" hidden></p></body></html>`,
+  }));
+  const report = { report_version: 1, console: { protect_version: '7.4.114' }, devices: [] };
+  let requests = 0;
+  await page.route('**/protect/diagnostics', route => route.fulfill({
+    status: ++requests === 2 ? 503 : 200,
+    contentType: 'application/json',
+    body: JSON.stringify(report),
+  }));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('status')).toContainText('diagnostics copied');
+  expect(JSON.parse(await page.evaluate(() => window.copiedDiagnostics))).toEqual(report);
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('alert')).toContainText('Use Download diagnostics');
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+  await page.getByRole('button', { name: 'Copy sanitized diagnostics' }).click();
+  await expect(page.getByRole('alert')).toContainText('clipboard access may require HTTPS');
+  expect(requests).toBe(2);
+  await expect(page.getByRole('link', { name: 'Download diagnostics' })).toHaveAttribute('href', '/protect/diagnostics');
+});
+
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({
     baseURL, javaScriptEnabled: false, storageState: testInfo.project.use.storageState,

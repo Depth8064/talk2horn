@@ -39,3 +39,28 @@ for (const event of ['htmx:responseError', 'htmx:sendError', 'htmx:timeout']) {
     }
   });
 }
+
+document.addEventListener('click', async event => {
+  const button = event.target.closest('[data-copy-diagnostics]');
+  if (!button) return;
+  const status = document.querySelector('[data-diagnostics-status]');
+  button.disabled = true;
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error('Clipboard unavailable');
+    }
+    const response = await fetch(button.dataset.copyDiagnostics, { credentials: 'same-origin' });
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
+      throw new Error('Diagnostics unavailable');
+    }
+    await navigator.clipboard.writeText(await response.text());
+    status.setAttribute('role', 'status');
+    status.textContent = 'Sanitized diagnostics copied. Review the report before sharing.';
+  } catch {
+    status.setAttribute('role', 'alert');
+    status.textContent = 'Unable to copy diagnostics. Use Download diagnostics; clipboard access may require HTTPS or browser permission.';
+  } finally {
+    status.hidden = false;
+    button.disabled = false;
+  }
+});

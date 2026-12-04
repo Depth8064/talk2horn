@@ -73,10 +73,16 @@
     <button class="secondary" type="submit">Apply filter</button>
   </form>
   {{if .Discovered}}<p class="muted">Showing {{len .Devices}} of {{.TotalDevices}} reported devices.</p>{{end}}
+  {{if .Discovered}}
+  <details class="device-diagnostics"><summary>Console diagnostics</summary><dl><dt>Model</dt><dd>{{if .ConsoleInfo.Model}}{{.ConsoleInfo.Model}}{{else}}Unknown{{end}}</dd><dt>Protect</dt><dd>{{if .ConsoleInfo.ProtectVersion}}{{.ConsoleInfo.ProtectVersion}}{{else}}Unknown{{end}}</dd><dt>Reported firmware</dt><dd>{{if .ConsoleInfo.ReportedFirmwareVersion}}{{.ConsoleInfo.ReportedFirmwareVersion}}{{else}}Unknown{{end}}</dd></dl></details>
+  <div class="actions"><button class="secondary" type="button" data-copy-diagnostics="/protect/diagnostics">Copy sanitized diagnostics</button><a href="/protect/diagnostics" download="talk2horn-diagnostics.json">Download diagnostics</a></div>
+  <p class="muted">Includes all cached devices, even hidden ones. Names, IDs, MACs, addresses, account data and tokens are omitted. Versions and capability metadata remain; review before sharing.</p>
+  <p data-diagnostics-status role="status" hidden></p>
+  {{end}}
   {{if .Discovered}}{{if .Devices}}
   <div class="device-grid">
     {{range .Devices}}<article class="device">
-      <div class="device-heading"><span class="device-icon" aria-hidden="true">{{if eq .Resource "speakers"}}SP{{else if eq .Resource "cameras"}}CA{{else}}CH{{end}}</span><div><h3>{{if .Name}}{{.Name}}{{else}}Unnamed device{{end}}</h3><span class="muted">{{.Resource}}{{if .State}} · {{.State}}{{end}}</span></div></div>
+      <div class="device-heading"><span class="device-icon" aria-hidden="true">{{if eq .Resource "speakers"}}SP{{else if eq .Resource "cameras"}}CA{{else}}CH{{end}}</span><div><h3>{{.DisplayName}}</h3><span class="muted">{{.Resource}}{{if .State}} · {{.State}}{{end}}</span>{{if not .ReportedName}}<small>No usable name reported; generated label.</small>{{end}}</div></div>
       <dl><dt>Device ID</dt><dd><code>{{.ID}}</code></dd><dt>Model</dt><dd>{{if .Type}}{{.Type}}{{else if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>MAC</dt><dd>{{if .MAC}}{{.MAC}}{{else}}Unknown{{end}}</dd><dt>Address</dt><dd>{{if .Host}}{{.Host}}{{else}}Unknown{{end}}</dd><dt>Speaker flag</dt><dd>{{.SpeakerStatus}}</dd></dl>
       <details class="device-diagnostics"><summary>Device diagnostics</summary><dl><dt>Collection</dt><dd>{{.Resource}}</dd><dt>Model key</dt><dd>{{if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>Reported type</dt><dd>{{if .Type}}{{.Type}}{{else}}Unknown{{end}}</dd><dt>Firmware</dt><dd>{{if .FirmwareVersion}}{{.FirmwareVersion}}{{else}}Unknown{{end}}</dd><dt>Adopted</dt><dd>{{.AdoptionStatus}}</dd><dt>Connected flag</dt><dd>{{.ConnectionStatus}}</dd><dt>Reported state</dt><dd>{{if .State}}{{.State}}{{else}}Unknown{{end}}</dd></dl></details>
     </article>{{end}}

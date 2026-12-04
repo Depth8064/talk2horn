@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -45,6 +46,28 @@ type pageData struct {
 	ShowAll              bool
 	TotalDevices         int
 	HiddenDevices        int
+	ConsoleInfo          protect.ConsoleInfo
+}
+
+type diagnosticsReport struct {
+	ReportVersion        int                 `json:"report_version"`
+	CapturedAt           time.Time           `json:"captured_at"`
+	Authenticated        bool                `json:"authenticated"`
+	VerificationRequired bool                `json:"verification_required"`
+	Console              protect.ConsoleInfo `json:"console"`
+	Devices              []diagnosticDevice  `json:"devices"`
+}
+
+type diagnosticDevice struct {
+	Collection      string `json:"collection"`
+	Type            string `json:"type"`
+	ModelKey        string `json:"model_key"`
+	NameProvided    bool   `json:"name_provided"`
+	FirmwareVersion string `json:"firmware_version"`
+	State           string `json:"state"`
+	HasSpeaker      *bool  `json:"has_speaker"`
+	IsAdopted       *bool  `json:"is_adopted"`
+	IsConnected     *bool  `json:"is_connected"`
 }
 
 type server struct {
@@ -66,6 +89,7 @@ type server struct {
 	discoverySlots       chan struct{}
 	connectionGeneration uint64
 	signedIn             bool
+	consoleInfo          protect.ConsoleInfo
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -113,6 +137,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /protect/discover", s.authorize(s.discover))
 	mux.Handle("POST /protect/sign-in", s.authorize(s.signIn))
 	mux.Handle("POST /protect/find-consoles", s.authorize(s.searchConsoles))
+	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".js") {
@@ -339,7 +364,8 @@ func (s *server) data(session auth.Session) pageData {
 	settings.Password = ""
 	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
 		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
-		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration, SignedIn: s.signedIn}
+		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration, SignedIn: s.signedIn,
+		ConsoleInfo: s.consoleInfo}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -418,6 +444,7 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 		s.discoveredAt = time.Time{}
 		s.mfaRequired = false
 		s.signedIn = false
+		s.consoleInfo = protect.ConsoleInfo{}
 		s.connectionGeneration++
 	}
 	generation := s.connectionGeneration
@@ -500,6 +527,10 @@ func (s *server) protectRequest(w http.ResponseWriter, r *http.Request, session 
 	}
 	mfaRequired := client != nil && client.MFARequired()
 	signedIn := client != nil && client.Authenticated()
+	var consoleInfo protect.ConsoleInfo
+	if client != nil {
+		consoleInfo = client.ConsoleInfo()
+	}
 	s.mu.Lock()
 	stale = stale || generation != s.connectionGeneration || client != s.client
 	if stale {
@@ -509,6 +540,7 @@ func (s *server) protectRequest(w http.ResponseWriter, r *http.Request, session 
 		s.signedIn = signedIn
 		if err == nil && !signIn {
 			s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
+			s.consoleInfo = consoleInfo
 		}
 	}
 	s.mu.Unlock()
@@ -538,4 +570,31 @@ func (s *server) protectRequest(w http.ResponseWriter, r *http.Request, session 
 		}
 	}
 	s.render(w, r, data, status)
+}
+
+func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.mu.Lock()
+	if !s.discovered {
+		s.mu.Unlock()
+		http.Error(w, "Discover devices before downloading diagnostics", http.StatusUnprocessableEntity)
+		return
+	}
+	report := diagnosticsReport{
+		ReportVersion: 1, CapturedAt: s.discoveredAt.UTC(), Authenticated: s.signedIn,
+		VerificationRequired: s.mfaRequired, Console: s.consoleInfo,
+		Devices: make([]diagnosticDevice, 0, len(s.devices)),
+	}
+	for _, device := range s.devices {
+		report.Devices = append(report.Devices, diagnosticDevice{
+			Collection: device.Resource, Type: device.Type, ModelKey: device.ModelKey,
+			NameProvided: device.ReportedName() != "", FirmwareVersion: device.FirmwareVersion,
+			State: device.State, HasSpeaker: device.HasSpeaker, IsAdopted: device.IsAdopted, IsConnected: device.IsConnected,
+		})
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", `attachment; filename="talk2horn-diagnostics.json"`)
+	if err := json.NewEncoder(w).Encode(report); err != nil {
+		s.logger.Warn("writing diagnostics failed", "error", err)
+	}
 }

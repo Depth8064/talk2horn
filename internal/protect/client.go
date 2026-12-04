@@ -45,9 +45,42 @@ type Client struct {
 	loggedIn    bool
 	mfaRequired bool
 	csrf        string
+	consoleInfo ConsoleInfo
+}
+
+type ConsoleInfo struct {
+	Model                   string `json:"model"`
+	ProtectVersion          string `json:"protect_version"`
+	ReportedFirmwareVersion string `json:"reported_firmware_version"`
 }
 
 var ErrMFARequired = errors.New("Protect sign-in requires a current six-digit authenticator code")
+
+func (d Device) ReportedName() string { return strings.TrimSpace(d.Name) }
+
+func (d Device) DisplayName() string {
+	if name := d.ReportedName(); name != "" {
+		return name
+	}
+	model := strings.TrimSpace(d.Type)
+	if model == "" {
+		model = strings.TrimSpace(d.ModelKey)
+	}
+	if model == "" {
+		model = "Device"
+	}
+	id := []rune(d.ID)
+	if len(id) > 6 {
+		id = id[len(id)-6:]
+	}
+	return model + " (" + string(id) + ")"
+}
+
+func (c *Client) ConsoleInfo() ConsoleInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.consoleInfo
+}
 
 func (d Device) SpeakerStatus() string {
 	return reportedBool(d.HasSpeaker)
@@ -300,6 +333,26 @@ func (c *Client) discover(ctx context.Context) ([]Device, int, error) {
 	if collections == 0 {
 		return nil, 0, errors.New("Protect returned no supported device collections; check permissions and firmware compatibility")
 	}
+	var nvr struct {
+		MarketName      string `json:"marketName"`
+		Type            string `json:"type"`
+		ModelKey        string `json:"modelKey"`
+		Version         string `json:"version"`
+		FirmwareVersion string `json:"firmwareVersion"`
+	}
+	if raw, ok := data["nvr"]; ok {
+		if err := json.Unmarshal(raw, &nvr); err != nil {
+			return nil, 0, errors.New("Protect returned invalid console metadata")
+		}
+	}
+	model := nvr.MarketName
+	if model == "" {
+		model = nvr.Type
+	}
+	if model == "" {
+		model = nvr.ModelKey
+	}
+	c.consoleInfo = ConsoleInfo{Model: model, ProtectVersion: nvr.Version, ReportedFirmwareVersion: nvr.FirmwareVersion}
 	sort.Slice(devices, func(i, j int) bool {
 		if devices[i].Name == devices[j].Name {
 			return devices[i].ID < devices[j].ID

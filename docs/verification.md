@@ -1,5 +1,38 @@
 # Verification
 
+## Device Labels And Sanitized Diagnostics: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), and Hugo 0.169.0:
+
+- `go test -race -count=1 ./internal/protect ./internal/web -run
+  'TestDeviceDisplayName|TestDiscoveryUI|TestTLSRedirectAndDocumentFailures'`:
+  passed focused label/handler checks.
+- `npm run test:e2e -- --grep "sanitized diagnostics"`: passed across all four
+  browser projects after correcting initial click-handler registration. The
+  initial run failed because that handler was incorrectly nested inside a
+  request-error handler.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 36 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+
+Fixtures verify generated labels for missing/blank names, authenticated
+read-only exports, all cached devices including hidden ones, null/false/true
+speaker flags, empty array output, connection-reset invalidation, and omission
+of names, IDs, MACs, addresses, account credentials and fixture keys. Download
+does not issue console requests. Browser tests simulate clipboard availability
+and HTTP failure; real clipboard permissions on the operator's deployment
+remain untested.
+
+The inspected public [uiprotect NVR model](https://github.com/uilibs/uiprotect/blob/main/src/uiprotect/data/nvr.py)
+identifies `version` as the Protect application version. Exported firmware
+remains explicitly "reported firmware", not verified UniFi OS version.
+Missing metadata stays unavailable; no speculative name-field aliases are used.
+No real account/console/horn was accessed. Workflow/container checks were not run
+locally because those surfaces and dependencies are unchanged. Both feature
+slices await PR validation and dev publication.
+
 ## Protect Sign-In Dialog And Inventory Filter: 2026-12-04
 
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0

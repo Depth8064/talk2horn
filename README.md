@@ -27,6 +27,9 @@ reporting **Speaker: No** are hidden by default; **Show all devices** restores
 them for inspection. Expand device diagnostics for safe model/firmware and
 reported capability metadata. Unknown capability remains visible. This is not
 a paging allowlist, and camera paging remains out of scope.
+Unnamed devices get clearly marked model/short-ID labels. Copy or download
+sanitized diagnostics from the cached inventory to investigate firmware and
+capability differences without exporting names, IDs, addresses or credentials.
 
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)
