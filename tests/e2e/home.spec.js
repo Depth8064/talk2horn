@@ -67,6 +67,28 @@ test('request failures are visible and recoverable', async ({ page }) => {
   await expect(page.getByRole('alert')).toBeHidden();
 });
 
+test('console search preserves unsaved fields and selection does not save', async ({ page }) => {
+  await page.route('**/protect/find-consoles', async route => {
+    expect(route.request().method()).toBe('POST');
+    expect(new URLSearchParams(route.request().postData()).get('csrf')).toBeTruthy();
+    await route.fulfill({
+      contentType: 'text/html',
+      body: '<div id="console-search"><a href="/?console=192.168.10.5">Use 192.168.10.5</a></div>',
+    });
+  });
+  await page.goto('/');
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Find local consoles' }).click();
+  await expect(page.getByRole('link', { name: 'Use 192.168.10.5' })).toBeVisible();
+  await expect(page.getByLabel('Protect username')).toHaveValue(username);
+  await expect(page.getByLabel('Protect password', { exact: true })).toHaveValue('browser-only-protect-secret');
+  await page.getByRole('link', { name: 'Use 192.168.10.5' }).click();
+  await expect(page.getByLabel('Console address')).toHaveValue('https://192.168.10.5');
+  await expect(page.getByRole('status')).toContainText('not saved or contacted');
+  await page.goto('/');
+  await expect(page.getByLabel('Console address')).not.toHaveValue('https://192.168.10.5');
+});
+
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({
     baseURL, javaScriptEnabled: false, storageState: testInfo.project.use.storageState,

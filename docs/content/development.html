@@ -39,6 +39,9 @@ package, run <code>go test -race ./internal/web</code>.</p>
 <h2>Dependencies and updates</h2>
 <p>The service uses the maintained stable <code>go.yaml.in/yaml/v3</code> module
 for private settings; v4 was still prerelease during selection.
+The maintained Go <code>golang.org/x/net/ipv4</code> package supplies portable
+outgoing-interface selection for console discovery multicast; it does not add
+a runtime executable or require CGO.
 Use <code>go get module@version</code> and <code>go mod tidy</code> when adding
 dependencies, and commit both module files. Docker copies both automatically.</p>
 <p>Dependabot checks Go modules/toolchain, npm, GitHub Actions references in

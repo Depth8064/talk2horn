@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ type pageData struct {
 	Devices       []protect.Device
 	Discovered    bool
 	LastDiscovery string
+	Consoles      []protect.Console
+	ConsoleSearch bool
 }
 
 type server struct {
@@ -50,6 +53,8 @@ type server struct {
 	devices       []protect.Device
 	discovered    bool
 	discoveredAt  time.Time
+	findConsoles  func(context.Context) ([]protect.Console, error)
+	searchSlots   chan struct{}
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -83,6 +88,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	s := &server{
 		pages: pages, store: store, sessions: auth.NewManager(), secureCookies: cfg.SecureCookies,
 		logger: logger, loginSlots: make(chan struct{}, 2),
+		findConsoles: protect.FindConsoles, searchSlots: make(chan struct{}, 1),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -93,6 +99,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /logout", s.authorize(s.logout))
 	mux.Handle("POST /settings/protect", s.authorize(s.saveProtect))
 	mux.Handle("POST /protect/discover", s.authorize(s.discover))
+	mux.Handle("POST /protect/find-consoles", s.authorize(s.searchConsoles))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".js") {
@@ -312,7 +319,50 @@ func (s *server) data(session auth.Session) pageData {
 }
 
 func (s *server) home(w http.ResponseWriter, r *http.Request, session auth.Session) {
-	s.render(w, r, s.data(session), http.StatusOK)
+	data := s.data(session)
+	if selected := r.URL.Query().Get("console"); selected != "" {
+		address, err := netip.ParseAddr(selected)
+		if err != nil || !address.Is4() || !address.IsGlobalUnicast() {
+			data.Error = "Select a valid IPv4 console address."
+			s.render(w, r, data, http.StatusUnprocessableEntity)
+			return
+		}
+		data.Protect.Host = "https://" + address.String()
+		data.HasPassword = data.HasPassword && data.Protect.Host == data.SavedHost
+		data.Notice = "Console address selected, not saved or contacted. Enter credentials and save the connection."
+	}
+	s.render(w, r, data, http.StatusOK)
+}
+
+func (s *server) searchConsoles(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	data := s.data(session)
+	data.ConsoleSearch = true
+	status := http.StatusOK
+	select {
+	case s.searchSlots <- struct{}{}:
+		defer func() { <-s.searchSlots }()
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		consoles, err := s.findConsoles(ctx)
+		data.Consoles = consoles
+		if err != nil {
+			s.logger.Warn("local console discovery failed or incomplete", "error", err)
+			data.Error = "Local console discovery failed or was incomplete. " + err.Error()
+			status = http.StatusBadGateway
+		}
+	default:
+		data.Error = "A console search is already running. Wait a few seconds and try again."
+		status = http.StatusUnprocessableEntity
+	}
+	if r.Header.Get("HX-Request") == "true" && r.Header.Get("HX-History-Restore-Request") != "true" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(status)
+		if err := s.pages.ExecuteTemplate(w, "console-search", data); err != nil {
+			s.logger.Error("rendering console search failed", "error", err)
+		}
+		return
+	}
+	s.render(w, r, data, status)
 }
 
 func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session auth.Session) {

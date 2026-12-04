@@ -12,6 +12,12 @@ paging are not implemented. See the
 [investigation and implementation plan](docs/implementation-plan.md) for
 corrections to the initial handoff, recommendations, milestones, and open decisions.
 
+Use **Find local consoles** to look for candidate addresses from the server's
+network without sending credentials. Docker bridges and VLANs may hide devices;
+manual entry remains available. This version saves one connection and uses
+console-account authentication. Multi-console management and API-key pairing
+are not implemented yet.
+
 This repository starts from
 [`mstrhakr/go-template`](https://github.com/mstrhakr/go-template/tree/f281859b8c912ab7e251c7b2a6ddcaf6e663393b)
 at `f281859b8c912ab7e251c7b2a6ddcaf6e663393b`, retaining its license and working

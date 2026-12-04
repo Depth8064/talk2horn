@@ -59,6 +59,47 @@ func TestDiscoveryAndBoundedReauthentication(t *testing.T) {
 	}
 }
 
+func TestLoginFailureGuidance(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status int
+		want   string
+	}{
+		{"MFA challenge", 499, "multi-factor authentication may be required; use a dedicated local-only console account"},
+		{"unauthorized", http.StatusUnauthorized, "Protect login returned HTTP 401"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			requests := 0
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				if r.Method != http.MethodPost || r.URL.Path != "/api/auth/login" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				w.WriteHeader(test.status)
+				io.WriteString(w, "private-upstream-body")
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "private-user", Password: "private-password", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			_, err = client.Discover(context.Background())
+			if err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("login error = %v, want %q", err, test.want)
+			}
+			for _, secret := range []string{"private-upstream-body", "private-user", "private-password"} {
+				if strings.Contains(err.Error(), secret) {
+					t.Fatal("login error exposed private data")
+				}
+			}
+			if requests != 1 || client.loggedIn {
+				t.Fatalf("failed login retried or accepted: requests=%d, loggedIn=%v", requests, client.loggedIn)
+			}
+		})
+	}
+}
+
 func TestTLSRedirectAndDocumentFailures(t *testing.T) {
 	for _, body := range []string{`{"speakers":[]}`, `{"speakers":null}`, `{"speakers":[{}]}`, `{}`, `{"speakers":[]} {}`} {
 		t.Run(body, func(t *testing.T) {

@@ -27,6 +27,66 @@ Discovery now runs from the authenticated browser. Hardware audio testing still
 precedes SIP; its eventual UI replaces a required `--test-zone` CLI workflow.
 This slice deliberately does not install FFmpeg before audio exists.
 
+### Owner requirement: multiple Protect consoles
+
+On 2026-12-04 the owner clarified that the bridge must eventually integrate
+multiple independent Protect consoles in one instance; initial testing can use
+one console. The implemented setup currently stores one connection. Do not treat
+that first-slice limitation as the final configuration model.
+
+Proposed follow-up, before persisting zone/device references:
+
+- Give each configured console a stable application-owned ID and display name,
+  with independent credentials, TLS settings, session state, and discovery status.
+- Identify a horn by `(console ID, device ID)` throughout zone membership,
+  locking, and playback; do not assume device IDs are globally unique.
+- Preserve the current saved connection and credentials during an explicit,
+  tested migration to multi-console settings.
+- Keep each console's inventory/errors separate so a failed console cannot be
+  mistaken for an empty inventory or block setup of another console.
+- Refine cross-console zone membership, partial-failure/answer policy, and
+  timing requirements with the owner before implementing paging across consoles.
+
+These are design recommendations, not implemented support or approval of a
+specific migration format or cross-console failure policy.
+
+### API-key pairing and local detection feasibility (2026-12-04)
+
+The owner prefers account-based onboarding over requiring local-only accounts
+and selected API-key feasibility investigation before adding a private account/MFA
+flow. The current implementation still uses console session authentication.
+
+Executed source inspection of Ubiquiti's
+[Protect v7.4.114 OpenAPI document](https://developer.ui.com/protect/v7.4.114/openapi.json)
+and [endpoint index](https://developer.ui.com/protect/v7.4.114/llms.txt) established:
+
+- The documented authorization header is `X-API-Key`; keys are generated through
+  Site Manager according to the
+  [official onboarding documentation](https://developer.ui.com/protect/v7.4.114/gettingstarted).
+  There is no documented third-party OAuth consent flow in these inspected sources.
+- Local Integration API speaker inventory is
+  `GET /proxy/protect/integration/v1/speakers`.
+- The specification has a camera talkback-session endpoint but no corresponding
+  live speaker/horn streaming endpoint. Its speaker `test-sound` operation starts
+  a device sound test; it is not an arbitrary live audio input.
+- Official WebSocket documentation says
+  [Cloud Connector does not support WebSockets](https://developer.ui.com/protect/v7.4.114/get-v1subscribedevices).
+  Cloud inventory access must not be presented as a verified cloud audio path.
+
+Conclusion: key-based inventory is documented, but API-key-only live horn paging
+remains an explicit feasibility gate. Do not replace session authentication or
+advertise a functioning UniFi sign-in button based only on inventory support.
+Real console versions, key acceptance, horn authorization and physical audio
+still need operator/hardware verification; no such check was executed here.
+
+UniFi UDP discovery has
+[community evidence on UNVR](https://github.com/gregcube/unifi-mimic).
+The local-detection slice uses an on-demand bounded UDP query and displays
+candidate addresses without logging in or persisting a connection automatically.
+Broadcast/multicast reachability, model filtering and Docker/VLAN isolation can
+limit results; manual addresses remain supported. Local simulation is not proof
+that a particular UNVR firmware answers discovery.
+
 The bridge is plausible, but the original handoff is not yet a build-ready
 specification. Use one Go daemon plus separately packaged FFmpeg in a Docker-first
 deployment. This explicitly supersedes the handoff's no-external-runtime-tools
