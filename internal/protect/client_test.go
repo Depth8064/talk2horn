@@ -106,6 +106,23 @@ func TestTLSRedirectAndDocumentFailures(t *testing.T) {
 	}
 }
 
+func TestScopedIPv6ConsoleRoundTrip(t *testing.T) {
+	for _, host := range []string{"https://[fe80::1%25eth0]:443", "[fe80::1%25eth0]:443"} {
+		settings, err := Normalize(config.Protect{Host: host, Username: "pager", Password: "secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		client, err := NewClient(settings)
+		if err != nil {
+			t.Fatal("normalized scoped IPv6 address cannot be reloaded", err)
+		}
+		client.Close()
+		if client.base.String() != "https://[fe80::1%25eth0]:443" {
+			t.Fatalf("IPv6 zone escaping lost: %s", client.base)
+		}
+	}
+}
+
 func TestDiscoveryBodySizeBoundary(t *testing.T) {
 	const limit = 4 << 20
 	const document = `{"speakers":[]}`

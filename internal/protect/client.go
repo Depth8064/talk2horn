@@ -67,7 +67,7 @@ func Normalize(settings config.Protect) (config.Protect, error) {
 	if settings.Username == "" || len(settings.Username) > 256 || settings.Password == "" || len(settings.Password) > 1024 {
 		return config.Protect{}, errors.New("provide a Protect username and password")
 	}
-	settings.Host = "https://" + base.Host
+	settings.Host = (&url.URL{Scheme: "https", Host: base.Host}).String()
 	return settings, nil
 }
 
