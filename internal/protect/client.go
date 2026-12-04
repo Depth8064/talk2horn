@@ -175,6 +175,12 @@ func (c *Client) Discover(ctx context.Context) ([]Device, error) {
 	return c.DiscoverWithMFA(ctx, "")
 }
 
+func (c *Client) MFARequired() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mfaRequired
+}
+
 func (c *Client) DiscoverWithMFA(ctx context.Context, code string) ([]Device, error) {
 	if code != "" {
 		if len(code) != 6 || strings.ContainsFunc(code, func(r rune) bool { return r < '0' || r > '9' }) {

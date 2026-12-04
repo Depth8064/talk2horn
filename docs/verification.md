@@ -29,6 +29,16 @@ Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
   from superseded clients after identical saves or changes away and back.
   Browser tests also check that the connection generation is submitted with
   each discovery/verification form.
+- After the second review, `go test -race -count=1 ./internal/protect
+  ./internal/web -run 'TestAuthenticator|TestDiscovery'` passed, as did
+  `npm run test:e2e -- --grep "MFA challenge"` across all four browser projects.
+  The first browser run failed because the synthetic fragment omitted the
+  production network-error container; correcting that fixture made the
+  network-failure/code-clearing regression pass. `make check`, `make docs`,
+  and `make check-security` then passed again. Handler fixtures verify that
+  successful MFA followed by HTTP 500 or malformed inventory clears the code
+  requirement and permits repeated code-free inventory retries without another
+  login or exhausting the verification allowance.
 
 No actual UniFi account, authenticator, Fabric-managed console or horn was
 accessed. Successful simulated challenges do not establish firmware/IdP policy

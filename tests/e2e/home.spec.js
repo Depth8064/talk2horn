@@ -102,6 +102,11 @@ test('MFA challenge and rate-limit fragments clear codes and remain usable', asy
     expect(form.get('csrf')).toBe(csrf);
     expect(form.get('connection_generation')).toBe(generation);
     if (requests > 0) expect(form.get('mfa_code')).toBe('654321');
+    if (requests === 2) {
+      requests++;
+      await route.abort('failed');
+      return;
+    }
     await route.fulfill({
       status: requests++ === 0 ? 422 : 429,
       contentType: 'text/html',
@@ -112,7 +117,8 @@ test('MFA challenge and rate-limit fragments clear codes and remain usable', asy
           <label for="mfa-code">Authenticator code</label>
           <input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
           <button type="submit">Verify and discover</button>
-        </form></div><div role="alert">${requests === 1 ? 'Enter a current code.' : 'Too many verification attempts.'}</div>`,
+        </form></div><div role="alert">${requests === 1 ? 'Enter a current code.' : 'Too many verification attempts.'}</div>
+        <p id="request-error" role="alert" hidden></p>`,
     });
   });
   await page.getByRole('button', { name: 'Discover devices' }).click();
@@ -121,6 +127,13 @@ test('MFA challenge and rate-limit fragments clear codes and remain usable', asy
   await page.getByLabel('Authenticator code').fill('654321');
   await page.getByRole('button', { name: 'Verify and discover' }).click();
   await expect(page.getByRole('alert')).toContainText('Too many verification attempts.');
+  await expect(page.getByLabel('Authenticator code')).toHaveValue('');
+  expect(await page.content()).not.toContain('654321');
+  const failed = page.waitForEvent('requestfailed', request => request.url().endsWith('/protect/discover'));
+  await page.getByLabel('Authenticator code').fill('654321');
+  await page.getByRole('button', { name: 'Verify and discover' }).click();
+  await failed;
+  await expect(page.locator('#request-error')).toContainText('Unable to complete');
   await expect(page.getByLabel('Authenticator code')).toHaveValue('');
   expect(await page.content()).not.toContain('654321');
 });

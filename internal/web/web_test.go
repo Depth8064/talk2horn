@@ -336,6 +336,59 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	}
 }
 
+func TestAuthenticatorInventoryFailureDoesNotRequireAnotherCode(t *testing.T) {
+	var logins, inventories atomic.Int32
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			if logins.Add(1) == 1 {
+				w.WriteHeader(499)
+			} else {
+				http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
+			}
+			return
+		}
+		switch n := inventories.Add(1); {
+		case n == 2:
+			io.WriteString(w, `{"invalid`)
+		case n < 7:
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			io.WriteString(w, `{"speakers":[{"id":"horn-after-retry"}]}`)
+		}
+	}))
+	defer console.Close()
+	b := newBrowser(t)
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	saved := b.request("POST", "/settings/protect", url.Values{
+		"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+	}, nil)
+	form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+	if got := b.request("POST", "/protect/discover", form, nil); !strings.Contains(got.Body.String(), `name="mfa_code"`) {
+		t.Fatal("initial login did not request verification")
+	}
+	form.Set("mfa_code", "654321")
+	got := b.request("POST", "/protect/discover", form, nil)
+	if got.Code != http.StatusBadGateway || strings.Contains(got.Body.String(), `name="mfa_code"`) ||
+		!strings.Contains(got.Body.String(), "HTTP 500") {
+		t.Fatal("post-login inventory failure retained MFA or hid the inventory error")
+	}
+	form.Del("mfa_code")
+	for i := range 6 {
+		got = b.request("POST", "/protect/discover", form, nil)
+		want := http.StatusBadGateway
+		if i == 5 {
+			want = http.StatusOK
+		}
+		if got.Code != want || strings.Contains(got.Body.String(), `name="mfa_code"`) {
+			t.Fatal("inventory retry required verification or hit its limit", got.Code)
+		}
+	}
+	if logins.Load() != 2 || inventories.Load() != 7 || !strings.Contains(got.Body.String(), "horn-after-retry") {
+		t.Fatal("inventory retries did not reuse the authenticated console session")
+	}
+}
+
 func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
 	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(499)

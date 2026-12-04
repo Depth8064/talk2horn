@@ -451,15 +451,16 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.S
 		defer cancel()
 		devices, err = client.DiscoverWithMFA(ctx, code)
 	}
+	mfaRequired := client != nil && client.MFARequired()
 	s.mu.Lock()
 	stale = stale || generation != s.connectionGeneration || client != s.client
 	if stale {
 		err = errors.New("connection settings changed; discover again")
-	} else if err == nil {
-		s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
-		s.mfaRequired = false
-	} else if errors.Is(err, protect.ErrMFARequired) {
-		s.mfaRequired = true
+	} else {
+		s.mfaRequired = mfaRequired
+		if err == nil {
+			s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
+		}
 	}
 	s.mu.Unlock()
 	data := s.data(session)

@@ -68,6 +68,9 @@ request a fresh code rather than report a working authenticated connection.
 Bind discovery forms to the saved connection generation and reject stale forms
 before forwarding codes. Reject overlapping discoveries through outcome
 publication, and ignore results from replaced clients, including identical saves.
+Clear a submitted code once the browser has captured the request parameters,
+even if the request later fails. An inventory failure after successful login
+must preserve its error without requiring another code for the valid session.
 Federated SSO, approval/push challenges, passkeys and API-key pairing are outside
 this flow. Restrict verification attempts using the existing bounded login
 limiter; five code submissions per minute is a proposed implementation default.
@@ -124,6 +127,9 @@ exist yet.
 - A verification form from before a connection save cannot send its code to the
   replacement console. Overlapping discoveries are rejected, and superseded
   clients cannot restore inventory or verification state after a save.
+- A failed browser request leaves no submitted code in its input. Successful
+  verification followed by an inventory error permits code-free inventory
+  retries without exhausting the verification allowance.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
 - Console search requires a replaced bootstrap password, authentication and CSRF.

@@ -1,4 +1,6 @@
-document.addEventListener('htmx:beforeRequest', () => {
+document.addEventListener('htmx:beforeRequest', event => {
+  const code = event.detail.elt.closest('form')?.querySelector('input[name="mfa_code"]');
+  if (code) code.value = '';
   const error = document.querySelector('#request-error');
   if (error) {
     error.hidden = true;
