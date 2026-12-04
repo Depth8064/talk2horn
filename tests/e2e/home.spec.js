@@ -95,10 +95,12 @@ test('MFA challenge and rate-limit fragments clear codes and remain usable', asy
   await page.getByRole('button', { name: 'Save connection' }).click();
   await expect(page.getByRole('status')).toContainText('Connection saved.');
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
+  const generation = await page.locator('input[name="connection_generation"]').inputValue();
   let requests = 0;
   await page.route('**/protect/discover', async route => {
     const form = new URLSearchParams(route.request().postData());
     expect(form.get('csrf')).toBe(csrf);
+    expect(form.get('connection_generation')).toBe(generation);
     if (requests > 0) expect(form.get('mfa_code')).toBe('654321');
     await route.fulfill({
       status: requests++ === 0 ? 422 : 429,
@@ -106,6 +108,7 @@ test('MFA challenge and rate-limit fragments clear codes and remain usable', asy
       body: `<div class="panel-heading"><h2>Protect devices</h2>
         <form action="/protect/discover" method="post" hx-post="/protect/discover" hx-target="#workspace">
           <input type="hidden" name="csrf" value="${csrf}">
+          <input type="hidden" name="connection_generation" value="${generation}">
           <label for="mfa-code">Authenticator code</label>
           <input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
           <button type="submit">Verify and discover</button>

@@ -15,7 +15,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
@@ -75,10 +77,14 @@ func (b *browser) login(password string) *httptest.ResponseRecorder {
 }
 
 func csrf(t *testing.T, response *httptest.ResponseRecorder) string {
+	return hiddenValue(t, response, "csrf")
+}
+
+func hiddenValue(t *testing.T, response *httptest.ResponseRecorder, name string) string {
 	t.Helper()
-	match := regexp.MustCompile(`name="csrf" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
+	match := regexp.MustCompile(`name="` + regexp.QuoteMeta(name) + `" value="([^"]+)"`).FindStringSubmatch(response.Body.String())
 	if len(match) != 2 {
-		t.Fatalf("no csrf token in response %d: %s", response.Code, response.Body.String())
+		t.Fatalf("no %s in response %d: %s", name, response.Code, response.Body.String())
 	}
 	return match[1]
 }
@@ -230,8 +236,8 @@ func TestDiscoveryUI(t *testing.T) {
 	b := newBrowser(t)
 	b.unlock()
 	token := csrf(t, b.request("GET", "/", nil, nil))
-	b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
-	got := b.request("POST", "/protect/discover", url.Values{"csrf": {token}}, nil)
+	saved := b.request("POST", "/settings/protect", url.Values{"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"test-protect-secret"}, "insecure_tls": {"on"}}, nil)
+	got := b.request("POST", "/protect/discover", url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}, nil)
 	if got.Code != 200 || !strings.Contains(got.Body.String(), "horn-id") || !strings.Contains(got.Body.String(), "&lt;img") ||
 		strings.Contains(got.Body.String(), "<img src=x") || !strings.Contains(got.Body.String(), "<dd>No</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") {
@@ -276,7 +282,7 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	b.handler = handler
 	b.unlock()
 	token := csrf(t, b.request("GET", "/", nil, nil))
-	b.request("POST", "/settings/protect", url.Values{
+	saved := b.request("POST", "/settings/protect", url.Values{
 		"csrf": {token}, "host": {console.URL}, "username": {"account@example.test"},
 		"password": {"private-account-password"}, "insecure_tls": {"on"},
 	}, nil)
@@ -286,7 +292,9 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 	}
 	headers := map[string]string{"HX-Request": "true"}
 	verify := func(code string) *httptest.ResponseRecorder {
-		return b.request("POST", "/protect/discover", url.Values{"csrf": {token}, "mfa_code": {code}}, headers)
+		return b.request("POST", "/protect/discover", url.Values{
+			"csrf": {token}, "mfa_code": {code}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
+		}, headers)
 	}
 	challenge := verify("")
 	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
@@ -325,6 +333,136 @@ func TestAuthenticatorVerificationUI(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatal("verification logs exposed private data")
 		}
+	}
+}
+
+func TestAuthenticatorRejectsStaleConnectionForms(t *testing.T) {
+	first := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(499)
+	}))
+	defer first.Close()
+	var secondRequests atomic.Int32
+	second := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondRequests.Add(1)
+		w.WriteHeader(499)
+	}))
+	defer second.Close()
+	b := newBrowser(t)
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	settings := url.Values{
+		"csrf": {token}, "host": {first.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+	}
+	saved := b.request("POST", "/settings/protect", settings, nil)
+	oldGeneration := hiddenValue(t, saved, "connection_generation")
+	challenge := b.request("POST", "/protect/discover", url.Values{
+		"csrf": {token}, "connection_generation": {oldGeneration},
+	}, nil)
+	if challenge.Code != http.StatusUnprocessableEntity || !strings.Contains(challenge.Body.String(), `name="mfa_code"`) {
+		t.Fatal("first console did not request MFA")
+	}
+	settings.Set("host", second.URL)
+	saved = b.request("POST", "/settings/protect", settings, nil)
+	for _, generation := range []string{oldGeneration, "", "invalid"} {
+		got := b.request("POST", "/protect/discover", url.Values{
+			"csrf": {token}, "connection_generation": {generation}, "mfa_code": {"654321"},
+		}, nil)
+		if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "settings changed") ||
+			strings.Contains(got.Body.String(), "654321") || secondRequests.Load() != 0 {
+			t.Fatal("stale or unbound code reached the replacement console", got.Code)
+		}
+	}
+	got := b.request("POST", "/protect/discover", url.Values{
+		"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")},
+	}, nil)
+	if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), `name="mfa_code"`) || secondRequests.Load() != 1 {
+		t.Fatal("fresh form could not discover the replacement console")
+	}
+}
+
+func TestDiscoveryRejectsOverlapAndReplacedClientOutcomes(t *testing.T) {
+	for _, challenge := range []bool{false, true} {
+		name := "inventory after identical save"
+		if challenge {
+			name = "MFA after settings change away and back"
+		}
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var logins atomic.Int32
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					if logins.Add(1) == 1 {
+						close(started)
+						select {
+						case <-release:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					if challenge {
+						w.WriteHeader(499)
+					} else {
+						http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-session", Path: "/"})
+					}
+					return
+				}
+				io.WriteString(w, `{"speakers":[{"id":"superseded-horn"}]}`)
+			}))
+			defer console.Close()
+			defer func() {
+				select {
+				case <-release:
+				default:
+					close(release)
+				}
+			}()
+			b := newBrowser(t)
+			b.unlock()
+			token := csrf(t, b.request("GET", "/", nil, nil))
+			settings := url.Values{
+				"csrf": {token}, "host": {console.URL}, "username": {"pager"}, "password": {"private-password"}, "insecure_tls": {"on"},
+			}
+			saved := b.request("POST", "/settings/protect", settings, nil)
+			form := url.Values{"csrf": {token}, "connection_generation": {hiddenValue(t, saved, "connection_generation")}}
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- b.request("POST", "/protect/discover", form, nil) }()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("discovery did not reach the simulated console")
+			}
+			overlap := b.request("POST", "/protect/discover", form, nil)
+			if overlap.Code != http.StatusUnprocessableEntity || !strings.Contains(overlap.Body.String(), "already running") || logins.Load() != 1 {
+				t.Fatal("overlapping discovery was not rejected before login")
+			}
+			if challenge {
+				settings.Set("host", "https://other-console.test")
+				if got := b.request("POST", "/settings/protect", settings, nil); got.Code != http.StatusOK {
+					t.Fatal("intermediate connection save failed")
+				}
+				settings.Set("host", console.URL)
+			}
+			saved = b.request("POST", "/settings/protect", settings, nil)
+			if saved.Code != http.StatusOK {
+				t.Fatal("replacement connection save failed")
+			}
+			close(release)
+			select {
+			case got := <-done:
+				if got.Code != http.StatusUnprocessableEntity || !strings.Contains(got.Body.String(), "settings changed") ||
+					strings.Contains(got.Body.String(), "superseded-horn") || strings.Contains(got.Body.String(), `name="mfa_code"`) {
+					t.Fatal("superseded client restored inventory or MFA state")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("superseded discovery did not finish")
+			}
+			form.Set("connection_generation", hiddenValue(t, saved, "connection_generation"))
+			got := b.request("POST", "/protect/discover", form, nil)
+			if logins.Load() != 2 || (challenge && got.Code != http.StatusUnprocessableEntity) ||
+				(!challenge && got.Code != http.StatusOK) {
+				t.Fatal("fresh discovery did not use a replacement client")
+			}
+		})
 	}
 }
 

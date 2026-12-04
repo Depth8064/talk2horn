@@ -36,6 +36,7 @@
   <div class="panel-heading"><div><p class="eyebrow">02 / INVENTORY</p><h2 id="devices-heading">Protect devices</h2></div>
     <form action="/protect/discover" method="post" hx-post="/protect/discover" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="connection_generation" value="{{.ConnectionGeneration}}">
       {{if .MFARequired}}<label for="mfa-code">Authenticator code</label><input id="mfa-code" name="mfa_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required>{{end}}
       <button class="secondary" type="submit" {{if not .SavedHost}}disabled{{end}}>{{if .MFARequired}}Verify and discover{{else}}Discover devices{{end}}</button>
     </form>

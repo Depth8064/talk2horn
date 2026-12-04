@@ -65,6 +65,9 @@ where the console permits them. Submit the code only to the configured console;
 never persist it, echo it, log it, or replay a consumed code during refresh.
 Keep console sessions in memory. An expired session requiring MFA must visibly
 request a fresh code rather than report a working authenticated connection.
+Bind discovery forms to the saved connection generation and reject stale forms
+before forwarding codes. Reject overlapping discoveries through outcome
+publication, and ignore results from replaced clients, including identical saves.
 Federated SSO, approval/push challenges, passkeys and API-key pairing are outside
 this flow. Restrict verification attempts using the existing bounded login
 limiter; five code submissions per minute is a proposed implementation default.
@@ -118,6 +121,9 @@ exist yet.
   code attempt within one minute is rejected, and codes do not change settings.
 - Session expiry requests fresh verification without reusing a previously
   submitted code; pending verification survives a page refresh, not a restart.
+- A verification form from before a connection save cannot send its code to the
+  replacement console. Overlapping discoveries are rejected, and superseded
+  clients cannot restore inventory or verification state after a save.
 - Untrusted console names render as text in full pages and htmx fragments.
 - Core forms work without JavaScript and remain usable on narrow screens.
 - Console search requires a replaced bootstrap password, authentication and CSRF.

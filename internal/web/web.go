@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,37 +27,40 @@ var content embed.FS
 const sessionCookie = "talk2horn_session"
 
 type pageData struct {
-	View          string
-	CSRF          string
-	Error         string
-	Notice        string
-	Protect       config.Protect
-	SavedHost     string
-	HasPassword   bool
-	Devices       []protect.Device
-	Discovered    bool
-	LastDiscovery string
-	Consoles      []protect.Console
-	ConsoleSearch bool
-	MFARequired   bool
+	View                 string
+	CSRF                 string
+	Error                string
+	Notice               string
+	Protect              config.Protect
+	SavedHost            string
+	HasPassword          bool
+	Devices              []protect.Device
+	Discovered           bool
+	LastDiscovery        string
+	Consoles             []protect.Console
+	ConsoleSearch        bool
+	MFARequired          bool
+	ConnectionGeneration uint64
 }
 
 type server struct {
-	pages         *template.Template
-	store         *config.Store
-	sessions      *auth.Manager
-	secureCookies bool
-	logger        *slog.Logger
-	authMu        sync.Mutex
-	loginSlots    chan struct{}
-	mu            sync.Mutex
-	client        *protect.Client
-	devices       []protect.Device
-	discovered    bool
-	discoveredAt  time.Time
-	mfaRequired   bool
-	findConsoles  func(context.Context) ([]protect.Console, error)
-	searchSlots   chan struct{}
+	pages                *template.Template
+	store                *config.Store
+	sessions             *auth.Manager
+	secureCookies        bool
+	logger               *slog.Logger
+	authMu               sync.Mutex
+	loginSlots           chan struct{}
+	mu                   sync.Mutex
+	client               *protect.Client
+	devices              []protect.Device
+	discovered           bool
+	discoveredAt         time.Time
+	mfaRequired          bool
+	findConsoles         func(context.Context) ([]protect.Console, error)
+	searchSlots          chan struct{}
+	discoverySlots       chan struct{}
+	connectionGeneration uint64
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -91,6 +95,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 		pages: pages, store: store, sessions: auth.NewManager(), secureCookies: cfg.SecureCookies,
 		logger: logger, loginSlots: make(chan struct{}, 2),
 		findConsoles: protect.FindConsoles, searchSlots: make(chan struct{}, 1),
+		discoverySlots: make(chan struct{}, 1),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -314,7 +319,7 @@ func (s *server) data(session auth.Session) pageData {
 	settings.Password = ""
 	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
 		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
-		MFARequired: s.mfaRequired}
+		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -392,6 +397,7 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 		s.discovered = false
 		s.discoveredAt = time.Time{}
 		s.mfaRequired = false
+		s.connectionGeneration++
 	}
 	s.mu.Unlock()
 	data := s.data(session)
@@ -413,16 +419,29 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 }
 
 func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	select {
+	case s.discoverySlots <- struct{}{}:
+		defer func() { <-s.discoverySlots }()
+	default:
+		data := s.data(session)
+		data.Error = "Device discovery is already running. Wait a few seconds and try again."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
 	code := strings.TrimSpace(r.PostForm.Get("mfa_code"))
 	s.mu.Lock()
 	settings := s.store.Snapshot().Protect
+	generation := s.connectionGeneration
+	stale := r.PostForm.Get("connection_generation") != strconv.FormatUint(generation, 10)
 	var err error
-	if s.client == nil {
+	if stale {
+		err = errors.New("connection settings changed; discover again before entering a code")
+	} else if s.client == nil {
 		s.client, err = protect.NewClient(settings)
 	}
 	client := s.client
 	s.mu.Unlock()
-	limited := code != "" && !s.sessions.AllowLogin("protect-mfa")
+	limited := err == nil && code != "" && !s.sessions.AllowLogin("protect-mfa")
 	if limited {
 		err = errors.New("too many Protect verification attempts; wait one minute and try a fresh code")
 	}
@@ -433,7 +452,8 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.S
 		devices, err = client.DiscoverWithMFA(ctx, code)
 	}
 	s.mu.Lock()
-	if settings != s.store.Snapshot().Protect {
+	stale = stale || generation != s.connectionGeneration || client != s.client
+	if stale {
 		err = errors.New("connection settings changed; discover again")
 	} else if err == nil {
 		s.devices, s.discovered, s.discoveredAt = devices, true, time.Now()
@@ -452,6 +472,9 @@ func (s *server) discover(w http.ResponseWriter, r *http.Request, session auth.S
 			status = http.StatusUnprocessableEntity
 		} else {
 			s.logger.Warn("Protect discovery failed", "error", err)
+		}
+		if stale {
+			status = http.StatusUnprocessableEntity
 		}
 		if limited {
 			status = http.StatusTooManyRequests

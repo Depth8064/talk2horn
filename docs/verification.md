@@ -21,6 +21,14 @@ Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
   one minute. Browser tests simulate challenge/rate-limit fragments across
   Chromium, Firefox, WebKit and mobile Chromium, including cleared code fields
   and narrow-screen layout.
+- After PR #6 review, `go test -race -count=1 ./internal/web -run
+  'TestAuthenticator|TestDiscovery'`, `make check`, `make docs`, and
+  `make check-security` passed again. Regression fixtures reject stale or
+  unbound verification forms before contacting a replacement console, reject
+  overlapping discovery requests, and discard both inventory and MFA outcomes
+  from superseded clients after identical saves or changes away and back.
+  Browser tests also check that the connection generation is submitted with
+  each discovery/verification form.
 
 No actual UniFi account, authenticator, Fabric-managed console or horn was
 accessed. Successful simulated challenges do not establish firmware/IdP policy
