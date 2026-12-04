@@ -24,7 +24,8 @@ then enter credentials and save. Discovery does not log in, send credentials,
 or play audio. Results are unverified candidates; unsupported or silent models
 may not appear.</p>
 <p>The search uses IPv4 UDP port 10001, local subnet broadcasts and the UniFi
-discovery multicast group. A Docker bridge may only discover its own container
+discovery multicast group, explicitly selecting each eligible IPv4 interface
+for multicast. A Docker bridge may only discover its own container
 network; publishing a UDP port alone does not bridge LAN discovery. VLANs and
 other buildings normally require manual addresses. Do not expose discovery ports
 to the internet or weaken firewall isolation just to make discovery work.</p>

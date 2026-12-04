@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/net/ipv4"
 )
 
 type Console struct {
@@ -20,13 +22,17 @@ type Console struct {
 	Model   string
 }
 
+type discoveryTarget struct {
+	address *net.UDPAddr
+	iface   *net.Interface
+}
+
 func FindConsoles(ctx context.Context) ([]Console, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil, fmt.Errorf("list local discovery interfaces: %w", err)
 	}
-	var targets []*net.UDPAddr
-	seen := make(map[string]bool)
+	var targets []discoveryTarget
 	for _, iface := range interfaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagBroadcast == 0 {
 			continue
@@ -35,35 +41,45 @@ func FindConsoles(ctx context.Context) ([]Console, error) {
 		if err != nil {
 			return nil, fmt.Errorf("list local discovery addresses: %w", err)
 		}
-		for _, address := range addresses {
-			network, ok := address.(*net.IPNet)
-			if !ok {
-				continue
-			}
-			ip := network.IP.To4()
-			ones, bits := network.Mask.Size()
-			if ip == nil || !ip.IsGlobalUnicast() || bits != 32 || ones < 1 || ones > 30 {
-				continue
-			}
-			broadcast := make(net.IP, net.IPv4len)
-			for i := range broadcast {
-				broadcast[i] = ip[i] | ^network.Mask[i]
-			}
-			if !seen[broadcast.String()] {
-				seen[broadcast.String()] = true
-				targets = append(targets, &net.UDPAddr{IP: broadcast, Port: 10001})
-			}
-		}
+		targets = append(targets, consoleTargets(iface, addresses)...)
 	}
 	if len(targets) == 0 {
 		return nil, errors.New("no IPv4 broadcast network is available for console discovery; enter the console address manually")
 	}
-	// Some Protect consoles use the UniFi discovery multicast group.
-	targets = append(targets, &net.UDPAddr{IP: net.IPv4(233, 89, 188, 1), Port: 10001})
 	return queryConsoles(ctx, targets)
 }
 
-func queryConsoles(ctx context.Context, targets []*net.UDPAddr) ([]Console, error) {
+func consoleTargets(iface net.Interface, addresses []net.Addr) []discoveryTarget {
+	var targets []discoveryTarget
+	seen := make(map[string]bool)
+	for _, address := range addresses {
+		network, ok := address.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		ip := network.IP.To4()
+		ones, bits := network.Mask.Size()
+		if ip == nil || !ip.IsGlobalUnicast() || bits != 32 || ones < 1 || ones > 30 {
+			continue
+		}
+		broadcast := make(net.IP, net.IPv4len)
+		for i := range broadcast {
+			broadcast[i] = ip[i] | ^network.Mask[i]
+		}
+		if !seen[broadcast.String()] {
+			seen[broadcast.String()] = true
+			targets = append(targets, discoveryTarget{address: &net.UDPAddr{IP: broadcast, Port: 10001}, iface: &iface})
+		}
+	}
+	if len(targets) > 0 && iface.Flags&net.FlagMulticast != 0 {
+		targets = append(targets, discoveryTarget{
+			address: &net.UDPAddr{IP: net.IPv4(233, 89, 188, 1), Port: 10001}, iface: &iface,
+		})
+	}
+	return targets
+}
+
+func queryConsoles(ctx context.Context, targets []discoveryTarget) ([]Console, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -83,8 +99,15 @@ func queryConsoles(ctx context.Context, targets []*net.UDPAddr) ([]Console, erro
 	}
 	var warnings []error
 	sent := false
+	multicast := ipv4.NewPacketConn(connection)
 	for _, target := range targets {
-		if _, err := connection.WriteToUDP([]byte{1, 0, 0, 0}, target); err != nil {
+		if target.address.IP.IsMulticast() {
+			if err := multicast.SetMulticastInterface(target.iface); err != nil {
+				warnings = append(warnings, fmt.Errorf("select console discovery multicast interface: %w", err))
+				continue
+			}
+		}
+		if _, err := connection.WriteToUDP([]byte{1, 0, 0, 0}, target.address); err != nil {
 			warnings = append(warnings, fmt.Errorf("send local console discovery probe: %w", err))
 		} else {
 			sent = true

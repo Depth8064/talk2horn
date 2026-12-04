@@ -2,14 +2,22 @@
 
 ## Local Console Detection And Authentication Investigation: 2026-12-04
 
-Executed locally on native Windows amd64 with Go 1.27.4, GCC, Node 26.7.0,
-and Hugo 0.169.0. Node 24 remains the declared/CI toolchain, not this run.
+Executed locally before merge on native Windows amd64 with Go 1.27.4, GCC,
+Node 26.7.0, and Hugo 0.169.0. Node 24 remains the declared/CI toolchain,
+not this run.
 
 - `go test -race ./internal/protect ./internal/web`: passed.
 - `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
   6 HTTP tests, 24 browser tests, embedded-asset verification and 3 contract
   structure checks.
 - `make docs`: passed.
+- After PR review corrected multicast routing, `go test -race -count=1
+  ./internal/protect`, `make check`, `make check-security`, and `make docs`
+  passed again. npm audit and govulncheck found no vulnerabilities.
+- Multihomed-interface fixtures verify a multicast target for each eligible
+  interface and deduplicated broadcast targets within each interface. The send
+  path explicitly selects the multicast interface using pinned
+  `golang.org/x/net/ipv4`; actual multihomed hardware routing is unverified.
 - Protocol fixtures cover candidate models, untrusted names, malformed lengths,
   unknown fields, and invalid sources. A loopback-only UDP simulation checks
   the probe and rejection of non-LAN sources; it is not a real console test.
@@ -24,8 +32,11 @@ and Hugo 0.169.0. Node 24 remains the declared/CI toolchain, not this run.
 No LAN discovery probe was sent from this shared development machine; tests
 used only loopback or synthetic data. No actual console, API key, MFA flow, horn,
 or physical audio was tested. Multi-console management and API-key pairing are
-not implemented. Workflow/security/container checks were not run for this slice;
-workflow, dependency, packaging and container configuration were not changed.
+not implemented. Workflow/container checks were not run locally for this slice;
+workflow, packaging and container configuration were not changed. The review
+fix adds pinned Go networking dependencies, covered by the security checks.
+Hosted PR validation evidence is recorded in
+[PR #5](https://github.com/Depth8064/talk2horn/pull/5).
 No new image has been published for this slice.
 
 ## talk2horn Web Setup: 2026-12-02

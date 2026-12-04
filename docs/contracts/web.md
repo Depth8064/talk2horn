@@ -77,6 +77,8 @@ untrusted replies as escaped candidate consoles, not verified Protect access.
 Selecting an address populates the form without saving it or sending credentials.
 Preserve manual entry. Explain that discovery runs from the server network and
 may miss devices across Docker bridges, VLANs, or different locations.
+Send multicast probes with an explicitly selected outgoing interface for each
+eligible local IPv4 interface rather than relying on the OS default route.
 
 Implementation bounds proposed for review: approximately three seconds, one
 search at a time, at most 1,024 replies and 128 results. Surface socket errors

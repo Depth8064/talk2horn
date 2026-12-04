@@ -7,6 +7,7 @@ import (
 	"net"
 	"slices"
 	"testing"
+	"time"
 )
 
 func discoveryPacket(fields ...string) []byte {
@@ -56,12 +57,38 @@ func TestParseConsoleReplies(t *testing.T) {
 	}
 }
 
+func TestConsoleTargetsIncludeEachMulticastInterface(t *testing.T) {
+	var targets []discoveryTarget
+	for i := 1; i <= 2; i++ {
+		iface := net.Interface{Index: i, Flags: net.FlagUp | net.FlagBroadcast | net.FlagMulticast}
+		addresses := []net.Addr{
+			&net.IPNet{IP: net.IPv4(192, 168, byte(i), 2), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.IPv4(192, 168, byte(i), 3), Mask: net.CIDRMask(24, 32)},
+		}
+		targets = append(targets, consoleTargets(iface, addresses)...)
+	}
+	if len(targets) != 4 {
+		t.Fatalf("want one broadcast and multicast per interface, got %d", len(targets))
+	}
+	for i := 0; i < 2; i++ {
+		broadcast, multicast := targets[2*i], targets[2*i+1]
+		if !broadcast.address.IP.Equal(net.IPv4(192, 168, byte(i+1), 255)) ||
+			!multicast.address.IP.Equal(net.IPv4(233, 89, 188, 1)) ||
+			multicast.iface.Index != i+1 || broadcast.iface.Index != i+1 {
+			t.Fatalf("wrong interface-specific discovery targets: %+v %+v", broadcast, multicast)
+		}
+	}
+}
+
 func TestConsoleDiscoveryUsesBoundedUDPProbe(t *testing.T) {
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer peer.Close()
+	if err := peer.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() {
 		buffer := make([]byte, 32)
@@ -80,7 +107,8 @@ func TestConsoleDiscoveryUsesBoundedUDPProbe(t *testing.T) {
 		done <- err
 	}()
 	// Loopback replies are not valid selectable consoles, even in this simulation.
-	consoles, err := queryConsoles(context.Background(), []*net.UDPAddr{peer.LocalAddr().(*net.UDPAddr)})
+	targets := []discoveryTarget{{address: peer.LocalAddr().(*net.UDPAddr)}}
+	consoles, err := queryConsoles(context.Background(), targets)
 	if err == nil || len(consoles) != 0 {
 		t.Fatalf("accepted non-LAN console source: %+v, %v", consoles, err)
 	}
@@ -89,7 +117,7 @@ func TestConsoleDiscoveryUsesBoundedUDPProbe(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := queryConsoles(ctx, []*net.UDPAddr{peer.LocalAddr().(*net.UDPAddr)}); !errors.Is(err, context.Canceled) {
+	if _, err := queryConsoles(ctx, targets); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled search error = %v", err)
 	}
 }
