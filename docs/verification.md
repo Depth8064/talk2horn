@@ -1,5 +1,52 @@
 # Verification
 
+## Runtime Single-Horn Test Tone: 2026-12-04
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), Hugo 0.169.0 and the previously verified
+FFmpeg 9.1 development executable on the process-local PATH:
+
+- `go test -race -count=1 ./internal/audio ./internal/protect -run
+  'TestFrames|TestFFmpegTone|TestTalkback'`: the initial audio checks passed,
+  but transport checks failed the original scheduling guard on this host.
+  A misplaced handler block also caused an initial formatting failure and was
+  moved to file scope.
+- `go test -race -count=1 ./internal/protect -run '^TestTalkback'`: passed after
+  bounded deadline correction replaced abort-on-first-hitch behavior.
+  A later close-timeout regression initially exposed cancellation returning
+  success during concurrent close; the final focused run passed after correction.
+- `go test -race -count=1 ./internal/web -run
+  'TestToneGuardsAndStop|TestMutationAndSessionBoundaries|TestDiscoveryUI'`:
+  passed eligibility, confirmation, CSRF, cancellation and filter checks.
+- `npm run test:e2e -- --grep "tone test"`: passed all four browser projects.
+- `make check`: passed with FFmpeg available, including native decoded-signal
+  tests, Go vet/race tests/format/build, 14 Node unit tests, 6 HTTP tests,
+  40 browser tests, assets and 3 contract checks. The final close-timeout
+  correction was subsequently verified by the focused transport run above.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+- `make check-workflows`: passed workflow policy and actionlint.
+- `go run ./cmd/server -check-audio`: passed, producing 53 complete AAC-LC
+  24 kHz mono ADTS frames without any Protect request.
+- `make check-container`: attempted but blocked by the unavailable local Docker
+  Linux engine. No local image build, Linux encoder run or image scan is claimed.
+
+Decoded checks require peak amplitude between 0.004 and 0.0125, verify a 440 Hz
+signal, gentle fades, leading/trailing silence and a bounded duration. TLS
+fixtures verify cookie/origin/destination, one whole ADTS binary frame per
+message, pacing without bursts, cancellation, close deadlines and refusal
+without replay or console-body disclosure. Handler tests reject cameras,
+unknown/unadopted devices, stale forms, missing confirmation, overlap and saves
+during a test. Stop waits for bounded cleanup before rendering idle controls.
+Browser tests use synthetic tone responses; no-JavaScript tone markup is checked
+by handlers, not a complete browser-driven audio lifecycle.
+
+No real account, console or horn was accessed. The packaged Debian FFmpeg build
+differs from the native development encoder and requires hosted container
+validation. Audible volume, firmware compatibility and actual horn playback
+remain operator checks; transmission is not proof of sound. This slice is not
+yet published in a dev image.
+
 ## Explicit Adoption Inventory Filter: 2026-12-04
 
 Owner-selected behavior adds explicit Adopted: No to the existing Speaker: No

@@ -9,7 +9,7 @@
 <div class="summary-grid">
   <section class="summary"><p class="eyebrow">PROTECT CONSOLE</p><strong>{{if .SavedHost}}{{.SavedHost}}{{else}}Not configured{{end}}</strong><span>{{if .MFARequired}}Verification required{{else if .SignedIn}}Signed in{{else if .SavedHost}}Saved · not signed in{{else}}Add your console below{{end}}</span></section>
   <section class="summary"><p class="eyebrow">DISCOVERED DEVICES</p><strong>{{if .Discovered}}{{.TotalDevices}}{{else}}—{{end}}</strong><span>{{if .LastDiscovery}}Updated {{.LastDiscovery}}{{if .HiddenDevices}} · {{.HiddenDevices}} hidden by filter{{end}}{{else}}Run discovery to load devices{{end}}</span></section>
-  <section class="summary"><p class="eyebrow">LIVE PAGING</p><strong>Not available yet</strong><span>Zones, audio tests, and SIP are next</span></section>
+  <section class="summary"><p class="eyebrow">LIVE PAGING</p><strong>Not available yet</strong><span>Single-horn tone test available; zones and SIP are next</span></section>
 </div>
 <section class="panel" aria-labelledby="connection-heading">
   <div class="panel-heading"><div><p class="eyebrow">01 / CONNECTION</p><h2 id="connection-heading">UniFi Protect</h2></div><span class="badge subtle">Local access</span></div>
@@ -67,7 +67,7 @@
       <button class="secondary" type="submit" {{if not .SignedIn}}disabled{{end}}>Discover devices</button>
     </form>
   </div>
-  <p class="muted">Hide devices explicitly reporting Speaker: No or Adopted: No; unknown capability and adoption stay visible for investigation. Reported connection state does not hide devices. Inventory is not a paging allowlist. Camera paging is out of scope, and no sound will play.</p>
+  <p class="muted">Hide devices explicitly reporting Speaker: No or Adopted: No; unknown capability and adoption stay visible for investigation. Reported connection state does not hide devices. Inventory is not a paging allowlist. Camera paging is out of scope. Discovery never plays sound; the explicit tone test below does.</p>
   <form action="/" method="get" hx-get="/" hx-target="#workspace" hx-swap="innerHTML">
     <label class="checkbox"><input type="checkbox" name="devices" value="all" {{if .ShowAll}}checked{{end}}>Show all devices, including Speaker: No and Adopted: No</label>
     <button class="secondary" type="submit">Apply filter</button>
@@ -85,6 +85,24 @@
       <div class="device-heading"><span class="device-icon" aria-hidden="true">{{if eq .Resource "speakers"}}SP{{else if eq .Resource "cameras"}}CA{{else}}CH{{end}}</span><div><h3>{{.DisplayName}}</h3><span class="muted">{{.Resource}}{{if .State}} · {{.State}}{{end}}</span>{{if not .ReportedName}}<small>No usable name reported; generated label.</small>{{end}}</div></div>
       <dl><dt>Device ID</dt><dd><code>{{.ID}}</code></dd><dt>Model</dt><dd>{{if .Type}}{{.Type}}{{else if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>MAC</dt><dd>{{if .MAC}}{{.MAC}}{{else}}Unknown{{end}}</dd><dt>Address</dt><dd>{{if .Host}}{{.Host}}{{else}}Unknown{{end}}</dd><dt>Speaker flag</dt><dd>{{.SpeakerStatus}}</dd></dl>
       <details class="device-diagnostics"><summary>Device diagnostics</summary><dl><dt>Collection</dt><dd>{{.Resource}}</dd><dt>Model key</dt><dd>{{if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>Reported type</dt><dd>{{if .Type}}{{.Type}}{{else}}Unknown{{end}}</dd><dt>Firmware</dt><dd>{{if .FirmwareVersion}}{{.FirmwareVersion}}{{else}}Unknown{{end}}</dd><dt>Adopted</dt><dd>{{.AdoptionStatus}}</dd><dt>Connected flag</dt><dd>{{.ConnectionStatus}}</dd><dt>Reported state</dt><dd>{{if .State}}{{.State}}{{else}}Unknown{{end}}</dd></dl></details>
+      {{if .CanTestTone}}
+      <p class="muted">Audio test: one second of gently faded 440 Hz tone at about 1% peak signal level, with leading silence. Physical loudness depends on the horn. Lower its volume in Protect and check the area first. This does not change saved volume or alarms.</p>
+      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
+        <input type="hidden" name="device_id" value="{{.ID}}">
+        {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
+        <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
+        <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play gentle test tone</button>
+      </form>
+      <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace" hx-swap="innerHTML">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
+        <input type="hidden" name="device_id" value="{{.ID}}">
+        {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
+        <button class="secondary" type="submit">Stop test tone</button>
+      </form>
+      {{end}}
     </article>{{end}}
   </div>
   {{else}}<div class="empty"><h3>{{if .HiddenDevices}}All reported devices are hidden by the filter{{else}}No devices in the returned collections{{end}}</h3><p>{{if .HiddenDevices}}Select Show all devices to inspect their diagnostics.{{else}}Check device adoption and the account's Protect permissions.{{end}}</p></div>{{end}}

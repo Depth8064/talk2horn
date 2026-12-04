@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Depth8064/talk2horn/internal/audio"
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
@@ -47,6 +48,7 @@ type pageData struct {
 	TotalDevices         int
 	HiddenDevices        int
 	ConsoleInfo          protect.ConsoleInfo
+	AudioTesting         bool
 }
 
 type diagnosticsReport struct {
@@ -90,6 +92,15 @@ type server struct {
 	connectionGeneration uint64
 	signedIn             bool
 	consoleInfo          protect.ConsoleInfo
+	tone                 *toneSession
+	encodeTone           func(context.Context) ([][]byte, error)
+}
+
+type toneSession struct {
+	deviceID string
+	cancel   context.CancelFunc
+	stopped  bool
+	done     chan struct{}
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -125,6 +136,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 		logger: logger, loginSlots: make(chan struct{}, 2),
 		findConsoles: protect.FindConsoles, searchSlots: make(chan struct{}, 1),
 		discoverySlots: make(chan struct{}, 1),
+		encodeTone:     audio.Tone,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -138,6 +150,8 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /protect/sign-in", s.authorize(s.signIn))
 	mux.Handle("POST /protect/find-consoles", s.authorize(s.searchConsoles))
 	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
+	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
+	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, ".js") {
@@ -366,7 +380,7 @@ func (s *server) data(session auth.Session) pageData {
 	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
 		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
 		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration, SignedIn: s.signedIn,
-		ConsoleInfo: s.consoleInfo}
+		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -432,6 +446,9 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 	if err == nil && r.PostForm.Get("password") == "" && (settings.Host != previous.Host || settings.Username != previous.Username) {
 		err = errors.New("enter the Protect password when changing its console address or username")
 	}
+	if err == nil && s.tone != nil {
+		err = errors.New("stop the audio test before saving connection settings")
+	}
 	if err == nil {
 		err = s.store.SaveProtect(settings)
 	}
@@ -488,7 +505,7 @@ func (s *server) protectRequest(w http.ResponseWriter, r *http.Request, session 
 		defer func() { <-s.discoverySlots }()
 	default:
 		data := s.data(session)
-		data.Error = "Protect sign-in or discovery is already running. Wait a few seconds and try again."
+		data.Error = "A Protect operation is already running. Wait a few seconds or stop the audio test."
 		s.render(w, r, data, http.StatusUnprocessableEntity)
 		return
 	}
@@ -598,4 +615,111 @@ func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session aut
 	if err := json.NewEncoder(w).Encode(report); err != nil {
 		s.logger.Warn("writing diagnostics failed", "error", err)
 	}
+}
+
+func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	select {
+	case s.discoverySlots <- struct{}{}:
+		defer func() { <-s.discoverySlots }()
+	default:
+		data := s.data(session)
+		data.Error = "A Protect operation is already running. Wait for it to finish or stop the audio test."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	var err error
+	if r.PostForm.Get("connection_generation") != strconv.FormatUint(s.connectionGeneration, 10) {
+		err = errors.New("connection settings changed; rediscover devices before testing audio")
+	}
+	deviceID := r.PostForm.Get("device_id")
+	eligible := false
+	for _, device := range s.devices {
+		if device.ID == deviceID && device.CanTestTone() {
+			eligible = true
+			break
+		}
+	}
+	if err == nil && (!eligible || !s.discovered || !s.signedIn || s.client == nil || s.mfaRequired) {
+		err = errors.New("sign in and select an adopted AI Horn Speaker from the discovered inventory")
+	}
+	if err == nil && r.PostForm.Get("confirm_audio") != "yes" {
+		err = errors.New("confirm that this test will emit sound and that the horn's volume and surroundings are safe")
+	}
+	client := s.client
+	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{})}
+	if err == nil {
+		s.tone = operation
+	}
+	s.mu.Unlock()
+	if err != nil {
+		data := s.data(session)
+		data.Error = err.Error()
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
+	encodeCtx, encodeCancel := context.WithTimeout(ctx, 3*time.Second)
+	frames, err := s.encodeTone(encodeCtx)
+	encodeCancel()
+	if err == nil {
+		err = client.TestTone(ctx, deviceID, frames)
+	}
+	s.mu.Lock()
+	stopped := operation.stopped
+	s.tone = nil
+	s.signedIn = client.Authenticated()
+	s.mfaRequired = client.MFARequired()
+	close(operation.done)
+	s.mu.Unlock()
+	data := s.data(session)
+	status := http.StatusOK
+	if stopped && errors.Is(err, context.Canceled) {
+		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
+	} else if err != nil {
+		s.logger.Warn("horn audio test failed", "error", err)
+		data.Error = "Audio test failed. " + err.Error()
+		status = http.StatusBadGateway
+	} else {
+		data.Notice = "Test tone transmitted and audio session closed. Confirm whether you heard it; transmission does not prove audible playback."
+	}
+	s.render(w, r, data, status)
+}
+
+func (s *server) stopTone(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	s.mu.Lock()
+	stale := r.PostForm.Get("connection_generation") != strconv.FormatUint(s.connectionGeneration, 10)
+	operation := s.tone
+	matches := operation != nil && operation.deviceID == r.PostForm.Get("device_id")
+	if !stale && matches {
+		s.tone.stopped = true
+		s.tone.cancel()
+	}
+	s.mu.Unlock()
+	stopTimedOut := false
+	if !stale && matches {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		select {
+		case <-operation.done:
+		case <-ctx.Done():
+			stopTimedOut = true
+		}
+	}
+	data := s.data(session)
+	status := http.StatusOK
+	if stale {
+		data.Error = "Connection settings changed; reload before stopping an audio test."
+		status = http.StatusUnprocessableEntity
+	} else if stopTimedOut {
+		s.logger.Warn("audio stop did not finish within its deadline")
+		data.Error = "Stop requested, but the audio session has not finished closing. Reload before testing again."
+		status = http.StatusBadGateway
+	} else if !matches {
+		data.Notice = "No audio test is running on this horn."
+	} else {
+		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
+	}
+	s.render(w, r, data, status)
 }

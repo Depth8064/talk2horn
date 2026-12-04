@@ -238,6 +238,58 @@ test('sanitized diagnostics copy handles clipboard and request failures', async 
   await expect(page.getByRole('link', { name: 'Download diagnostics' })).toHaveAttribute('href', '/protect/diagnostics');
 });
 
+test('tone test requires confirmation and exposes recoverable failures and stop', async ({ page }) => {
+  await page.goto('/');
+  const csrf = await page.locator('input[name="csrf"]').first().inputValue();
+  const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
+  const fragment = message => `<p role="alert">${message}</p>
+    <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-disabled-elt="find button">
+      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="connection_generation" value="${generation}">
+      <input type="hidden" name="device_id" value="fixture-horn">
+      <label><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound.</label>
+      <button type="submit">Play gentle test tone</button>
+    </form>
+    <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace">
+      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="connection_generation" value="${generation}">
+      <input type="hidden" name="device_id" value="fixture-horn">
+      <button type="submit">Stop test tone</button>
+    </form>`;
+  await page.route('**/settings/protect', route => route.fulfill({
+    contentType: 'text/html', body: fragment('Check the horn volume first.'),
+  }));
+  let requests = 0;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/protect/test-tone', async route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(form.get('csrf')).toBe(csrf);
+    expect(form.get('connection_generation')).toBe(generation);
+    expect(form.get('device_id')).toBe('fixture-horn');
+    expect(form.get('confirm_audio')).toBe('yes');
+    requests++;
+    await pending;
+    await route.fulfill({ status: 502, contentType: 'text/html', body: fragment('Audio test failed. Fixture transport unavailable.') });
+  });
+  await page.route('**/protect/stop-tone', route => route.fulfill({
+    contentType: 'text/html', body: '<p role="status">No audio test is running on this horn.</p>',
+  }));
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  const play = page.getByRole('button', { name: 'Play gentle test tone' });
+  await play.click();
+  expect(requests).toBe(0);
+  await page.getByRole('checkbox', { name: 'I understand this will play sound.' }).check();
+  await play.click();
+  await expect(play).toBeDisabled();
+  release();
+  await expect(page.getByRole('alert')).toContainText('Audio test failed');
+  await expect(play).toBeEnabled();
+  await page.getByRole('button', { name: 'Stop test tone' }).click();
+  await expect(page.getByRole('status')).toContainText('No audio test is running');
+});
+
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {
   const context = await browser.newContext({
     baseURL, javaScriptEnabled: false, storageState: testInfo.project.use.storageState,

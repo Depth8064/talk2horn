@@ -154,8 +154,10 @@ func TestMutationAndSessionBoundaries(t *testing.T) {
 		if headers != nil {
 			form.Set("csrf", token)
 		}
-		if got := b.request("POST", "/logout", form, headers); got.Code != 403 {
-			t.Fatalf("unsafe mutation accepted: %d", got.Code)
+		for _, path := range []string{"/logout", "/protect/test-tone", "/protect/stop-tone"} {
+			if got := b.request("POST", path, form, headers); got.Code != 403 {
+				t.Fatalf("unsafe mutation accepted on %s: %d", path, got.Code)
+			}
 		}
 	}
 	old := b.cookie

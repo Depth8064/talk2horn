@@ -64,6 +64,17 @@ Proposed follow-up after the end-to-end prototype:
 These are design recommendations, not implemented support or approval of a
 specific migration format or cross-console failure policy.
 
+### Owner-selected prototype audio test (2026-12-04)
+
+After improving inventory filtering, the owner requested a gentle test tone
+before Talk integration and selected runtime FFmpeg generation rather than an
+embedded encoded asset. The implementation uses an explicitly confirmed,
+bounded single-horn test on an adopted AI Horn Speaker. It does not write
+Protect volume or alarm settings. Conservative digital level and fades do not
+prove safe physical loudness; the operator must check volume and surroundings.
+See WEB-007 for the prototype defaults, transport boundaries and acceptance
+cases. Physical playback remains an operator verification gate before SIP.
+
 ### API-key pairing and local detection feasibility (2026-12-04)
 
 Subsequent owner clarification selected UniFi password plus authenticator-code
