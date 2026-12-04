@@ -43,7 +43,12 @@ multiple independent Protect consoles in one instance; initial testing can use
 one console. The implemented setup currently stores one connection. Do not treat
 that first-slice limitation as the final configuration model.
 
-Proposed follow-up, before persisting zone/device references:
+Owner sequencing decision on 2026-12-04: defer multi-console implementation
+until a working end-to-end prototype exists. The next prototype work is
+single-console physical horn playback, followed by zones and SIP. Multi-console
+support remains a requirement, not a prerequisite for that prototype.
+
+Proposed follow-up after the end-to-end prototype:
 
 - Give each configured console a stable application-owned ID and display name,
   with independent credentials, TLS settings, session state, and discovery status.
