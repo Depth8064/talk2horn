@@ -164,6 +164,9 @@ identifiers, remote bodies, close reasons or token-bearing URLs.
 Use a separate HTTP client with the existing TLS and
 no-redirect policy, without the REST client's whole-request timeout or cookie
 jar. Missing session cookies require explicit sign-in before dialing.
+Begin sending the already-encoded leading silence immediately after upgrade,
+without an additional no-data arming delay. The 900 ms leading silence remains
+the amplifier warm-up interval; opening the socket alone is not device readiness.
 Send one complete AAC-LC ADTS frame per
 binary message, at nominal 1024/24000-second monotonic deadlines.
 After a scheduling hitch, shift remaining deadlines rather than burst catch-up
@@ -352,6 +355,14 @@ concept without its broad failure fallback. The prior mandatory-token behavior
 blocked before dialing. Its generic error did not prove which endpoint failed;
 the token endpoint is suspected, not hardware-verified. No mode or codec change
 is authorized by this follow-up.
+
+Subsequent operator logs confirm token POST 404, a successful WebSocket upgrade
+and an empty close frame about 120 ms later, during the implementation's 400 ms
+no-data wait. The operator reports cached speaker mode `talk`. The delegated
+implementation choice is to remove that redundant idle wait and immediately
+stream the existing 900 ms leading silence. An initial-data deadline is a
+hypothesis, not a confirmed firmware requirement or a verified hardware fix.
+Authentication, 24 kHz format, pacing and device settings are unchanged.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

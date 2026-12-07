@@ -1,5 +1,52 @@
 # Verification
 
+## Immediate Audio Pre-Roll: 2026-12-07
+
+The operator's published-image logs confirm token POST 404, successful WebSocket
+upgrade and an empty close frame about 120 ms later, before any audio was sent.
+The operator reports cached speaker mode `talk`. This does not prove complete
+authorization, device readiness or a server first-frame deadline.
+
+Removed the 400 ms no-data wait after upgrade. The already-encoded 900 ms leading
+silence now starts immediately; codec, authentication, frame pacing, volume,
+mode and shutdown behavior are unchanged. This tests a startup-timing hypothesis,
+not a confirmed hardware diagnosis.
+
+Executed on Windows amd64:
+
+- `go test ./internal/protect -run
+  '^TestTalkbackFramesAndCancellation/startup$' -count=1`: failed before the
+  production change, with the same missing-close-code error in about 120 ms.
+  The fixture closes if no first binary ADTS frame arrives within 100 ms of
+  upgrade. This reproduces a possible deadline failure, not the console's
+  undisclosed behavior.
+
+- `go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+  'TestTalkback|TestSlowWrite|TestToneGuardsAndStop'`: passed after the change,
+  covering immediate startup, framing, pacing, authorization, diagnostics,
+  cancellation and withheld-payload shutdown.
+- `go test -race ./internal/protect -run
+  'TestTalkbackFramesAndCancellation/startup|TestTalkbackCloseDiagnostics|TestTalkbackUnexpectedMessageStopsPromptly|TestTalkbackToken404Compatibility'
+  -count=20`: passed.
+- `GOFLAGS='-p=1 -timeout=20m' make check`: passed with FFmpeg on PATH:
+  vet, race-enabled Go tests, formatting/build, 14 Node tests, 6 HTTP tests,
+  48 desktop/mobile browser tests, assets and contract structure checks.
+- `make docs`: passed with Hugo on PATH.
+- `git diff --check`: passed.
+
+The first post-change focused run exposed a fixture race: the unexpected-message
+server closed immediately after sending text, potentially resetting the
+connection when the client's first binary frame arrived. The fixture now keeps
+reading until the client rejects the text and closes. It still requires the
+specific unexpected-message error and prompt termination.
+An immediate peer close can race a successful first write, so early-close
+fixtures no longer assume zero sent frames; typed/redacted errors and a single
+upgrade/no replay remain asserted.
+
+Local workflow/security/container commands were not rerun: their configuration
+and dependencies are unchanged. Hosted exact-head checks remain pending at this
+point. No live console request, horn playback or physical Stop was verified.
+
 ## Audio Authorization 404 Compatibility And Attempt Logs: 2026-12-07
 
 The operator reported an authorization HTTP 404 on the published token-minting

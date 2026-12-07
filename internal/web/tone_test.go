@@ -309,7 +309,7 @@ func TestToneGuardsAndStop(t *testing.T) {
 	s.testTone(response, request(form), auth.Session{})
 	if response.Code != http.StatusBadGateway ||
 		!strings.Contains(response.Body.String(), "WebSocket code 4403") ||
-		!strings.Contains(response.Body.String(), "Audio frames sent: 0.") ||
+		!regexp.MustCompile(`Audio frames sent: [0-9]+\.`).MatchString(response.Body.String()) ||
 		strings.Contains(response.Body.String(), "private-reason-must-not-escape") {
 		t.Fatal("unexpected close did not surface a safe code and frame count")
 	}

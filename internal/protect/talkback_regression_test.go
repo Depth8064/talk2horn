@@ -36,6 +36,12 @@ func TestTalkbackUnexpectedMessageStopsPromptly(t *testing.T) {
 		if err := conn.Write(r.Context(), websocket.MessageText, []byte("unexpected")); err != nil {
 			t.Error(err)
 		}
+		// Let the client reject the message before closing the transport.
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
 	}))
 	defer console.Close()
 	client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})

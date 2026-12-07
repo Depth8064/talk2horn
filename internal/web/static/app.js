@@ -46,7 +46,7 @@ function monitorTone(form, resuming = false) {
         const messages = {
           preparing: 'Preparing audio.',
           connecting: 'Opening the audio session.',
-          arming: 'Audio session open; waiting before transmission.',
+          arming: 'Audio session open; starting pre-roll.',
           draining: 'All frames sent; allowing the audio session to drain.',
           stopping: 'Stopping the audio session.',
         };
