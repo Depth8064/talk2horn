@@ -25,6 +25,20 @@ type ToneProgress struct {
 	Total      int
 }
 
+type TalkbackClosedError struct {
+	Code int
+}
+
+func (e *TalkbackClosedError) Error() string {
+	if e.Code < 0 {
+		return "Protect horn audio stream closed unexpectedly without a WebSocket close code"
+	}
+	if e.Code == 4403 {
+		return "Protect horn audio stream closed unexpectedly (WebSocket code 4403); check the account's speaker live/talkback permissions"
+	}
+	return fmt.Sprintf("Protect horn audio stream closed unexpectedly (WebSocket code %d)", e.Code)
+}
+
 func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte, report func(ToneProgress)) error {
 	// Encode and validate before opening the WebSocket: opening it arms the horn.
 	validated, err := audio.Frames(bytes.Join(frames, nil))
@@ -85,7 +99,7 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 			return
 		}
 		if !closing.Load() && readCtx.Err() == nil {
-			readError <- errors.New("Protect horn audio stream closed unexpectedly")
+			readError <- &TalkbackClosedError{Code: int(websocket.CloseStatus(err))}
 			cancelRead()
 		}
 	}()

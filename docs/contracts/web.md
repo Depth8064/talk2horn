@@ -145,6 +145,9 @@ frames; abort if cumulative correction exceeds the bounded tolerance.
 After the final drain, close the underlying WebSocket transport without waiting
 for a peer close handshake, which may stall on an incomplete payload.
 Do not expose console bodies, cookies, passwords or encoder stderr.
+Proposed closure diagnostics: report the numeric close code when present and
+the number of frames successfully written. Never expose the peer's close reason;
+a code may suggest a cause but does not establish one.
 
 Allow one nonqueued Protect operation at a time. Stop cancels encoding/streaming;
 request cancellation and timeout also release the process/socket and reservation.
@@ -238,6 +241,8 @@ exist yet.
 - Actual frame-write progress is visible only to authenticated users; the
   selected horn shows approximate source phases, failure and stop states without
   asserting physical playback.
+- Unexpected peer closes include a numeric close code when available and a
+  sent-frame count, but never include the peer's arbitrary close reason.
 - Overlap and saves are rejected during a test; Stop cancels encoding and releases
   the operation. Browser failure remains visible; ordinary POST controls remain
   available without JavaScript.

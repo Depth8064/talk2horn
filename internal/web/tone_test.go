@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -23,6 +25,8 @@ import (
 
 func TestToneGuardsAndStop(t *testing.T) {
 	frameReceived := make(chan struct{}, 1)
+	var closeEarly atomic.Bool
+	var closeAfter atomic.Int32
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/login" {
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
@@ -39,8 +43,22 @@ func TestToneGuardsAndStop(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		if closeEarly.Load() {
+			if err := conn.Close(websocket.StatusCode(4403), "private-reason-must-not-escape"); err != nil {
+				t.Error(err)
+			}
+			return
+		}
+		var received int32
 		for {
 			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+			received++
+			if limit := closeAfter.Load(); limit > 0 && received >= limit {
+				if err := conn.Close(websocket.StatusCode(1000), "private-reason-must-not-escape"); err != nil {
+					t.Error(err)
+				}
 				return
 			}
 			select {
@@ -247,5 +265,29 @@ func TestToneGuardsAndStop(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream did not stop promptly")
+	}
+
+	closeEarly.Store(true)
+	response = httptest.NewRecorder()
+	s.testTone(response, request(form), auth.Session{})
+	if response.Code != http.StatusBadGateway ||
+		!strings.Contains(response.Body.String(), "WebSocket code 4403") ||
+		!strings.Contains(response.Body.String(), "Audio frames sent: 0.") ||
+		strings.Contains(response.Body.String(), "private-reason-must-not-escape") {
+		t.Fatal("unexpected close did not surface a safe code and frame count")
+	}
+
+	closeEarly.Store(false)
+	closeAfter.Store(2)
+	response = httptest.NewRecorder()
+	s.testTone(response, request(form), auth.Session{})
+	match := regexp.MustCompile(`Audio frames sent: ([0-9]+)\.`).FindStringSubmatch(response.Body.String())
+	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "WebSocket code 1000") ||
+		len(match) != 2 || strings.Contains(response.Body.String(), "private-reason-must-not-escape") {
+		t.Fatal("mid-stream closure did not surface a safe diagnostic")
+	}
+	count, err := strconv.Atoi(match[1])
+	if err != nil || count < 2 {
+		t.Fatalf("mid-stream closure reported incorrect sent frame count: %s", match[1])
 	}
 }

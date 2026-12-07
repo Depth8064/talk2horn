@@ -1,5 +1,17 @@
 # Verification
 
+## Talkback Close Diagnostics: 2026-12-07
+
+On Windows amd64, `go test -race -count=1 ./internal/web ./internal/protect
+-run 'TestToneGuardsAndStop|TestTalkbackCloseDiagnostics|TestTalkbackUnexpectedMessageStopsPromptly'`
+passed. TLS/WebSocket fixtures covered immediate and mid-stream closes, frame
+counts, numeric codes, abrupt disconnection and redaction of peer close reasons.
+`make docs` passed with Hugo; `make check` passed with FFmpeg on PATH, including
+Go race tests, 14 Node unit tests, 6 HTTP tests and 48 browser tests.
+
+These are simulated closures, not a diagnosis of the reported console or proof
+of horn playback. Hosted checks and a physical-device retry remain pending.
+
 ## Tone Transmission Progress: 2026-12-07
 
 On Windows amd64, `go test -race -count=1 ./internal/web ./internal/protect

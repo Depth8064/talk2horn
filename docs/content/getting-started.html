@@ -113,6 +113,11 @@ surrounding silence. The timeline is based on frames sent, not on sound heard at
 the horn; encoding, network and device buffering can shift playback. Completion,
 stop and errors are shown on the horn card. Without JavaScript, the result appears
 after the request finishes.</p>
+<p>If the audio WebSocket closes unexpectedly, the error shows its numeric close
+code when available and how many audio frames were sent. Code 4403 may indicate
+missing speaker live/talkback permissions; other causes and firmware behavior
+are possible. A missing close code can indicate an interrupted connection.
+The console's untrusted close reason is not displayed.</p>
 <p>The Docker image includes FFmpeg. Native installations need <code>ffmpeg</code>
 on PATH with the AAC encoder and audio filters. Run
 <code>go run ./cmd/server -check-audio</code> to check local encoding without
