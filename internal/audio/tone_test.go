@@ -4,11 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"io"
 	"math"
 	"os/exec"
 	"testing"
 	"time"
 )
+
+func TestEncodedOutputLimit(t *testing.T) {
+	output := &boundedBuffer{limit: 32}
+	reader := io.LimitReader(bytes.NewReader(bytes.Repeat([]byte{1}, 64)), 64)
+	if _, err := io.Copy(output, reader); err == nil || output.buffer.Len() > output.limit {
+		t.Fatal("subprocess output copying bypassed the size limit")
+	}
+}
 
 func TestFramesRejectsInvalidAudio(t *testing.T) {
 	valid := bytes.Repeat([]byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}, 53)

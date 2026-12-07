@@ -32,19 +32,19 @@ func Tone(ctx context.Context) ([][]byte, error) {
 		}
 		return nil, errors.New("FFmpeg could not encode the test tone; check that its native AAC encoder and audio filters are available")
 	}
-	return Frames(output.Bytes())
+	return Frames(output.buffer.Bytes())
 }
 
 type boundedBuffer struct {
-	bytes.Buffer
-	limit int
+	buffer bytes.Buffer
+	limit  int
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if len(p) > b.limit-b.Len() {
+	if len(p) > b.limit-b.buffer.Len() {
 		return 0, errors.New("encoded test tone exceeds its size limit")
 	}
-	return b.Buffer.Write(p)
+	return b.buffer.Write(p)
 }
 
 // Frames requires complete AAC-LC, 24 kHz mono ADTS frames, with no resynchronization.

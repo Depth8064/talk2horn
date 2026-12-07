@@ -2,6 +2,29 @@
 
 ## Runtime Single-Horn Test Tone: 2026-12-04
 
+PR #8 review/hosted follow-up: Copilot identified that embedded `bytes.Buffer`
+exposed `ReadFrom`, bypassing the FFmpeg output limit, and that native archives
+omitted the WebSocket license. The bounded writer now uses a private buffer,
+with an `io.Copy` regression; the license is included in release archives.
+`go test -race -count=1 ./internal/audio` passed, as did `make docs` and
+`make check-workflows` after those fixes.
+
+Hosted CI `47427623422` built the initial Debian FFmpeg image and passed its
+restricted-runtime encoder/liveness smoke; its image scan failed on multiple
+distribution vulnerabilities. No scanner policy was relaxed. The revised
+image uses a minimal, static FFmpeg 9.1 source build in scratch, without network
+or GPL/nonfree components, with source, LGPL notice, build recipe, and musl
+source/notices bundled. Its build runs an encoder probe before packaging, and
+the restricted-runtime probe remains in CI. The source archive SHA-256 is
+`1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`.
+The detached release signature verified using key fingerprint
+`FCF986EA15E6E293A5644F10B4322F04D67658D8` downloaded from the official FFmpeg
+site; GPG warned the key was not independently certified. Alpine's published
+APKBUILD supplies the musl source SHA-512. These checks do not prove upstream
+or statically linked C components vulnerability-free. Hosted validation of the
+revised image and native archive configuration is pending; local Docker remains
+unavailable.
+
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
 (not the declared CI Node 24), Hugo 0.169.0 and the previously verified
 FFmpeg 9.1 development executable on the process-local PATH:
@@ -41,7 +64,7 @@ during a test. Stop waits for bounded cleanup before rendering idle controls.
 Browser tests use synthetic tone responses; no-JavaScript tone markup is checked
 by handlers, not a complete browser-driven audio lifecycle.
 
-No real account, console or horn was accessed. The packaged Debian FFmpeg build
+No real account, console or horn was accessed. The packaged minimal FFmpeg build
 differs from the native development encoder and requires hosted container
 validation. Audible volume, firmware compatibility and actual horn playback
 remain operator checks; transmission is not proof of sound. This slice is not
