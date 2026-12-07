@@ -30,7 +30,7 @@ type TalkbackClosedError struct {
 }
 
 func (e *TalkbackClosedError) Error() string {
-	if e.Code < 0 {
+	if e.Code < 0 || e.Code == int(websocket.StatusNoStatusRcvd) {
 		return "Protect horn audio stream closed unexpectedly without a WebSocket close code"
 	}
 	if e.Code == 4403 {

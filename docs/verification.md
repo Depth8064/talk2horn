@@ -11,6 +11,10 @@ Go race tests, 14 Node unit tests, 6 HTTP tests and 48 browser tests.
 
 These are simulated closures, not a diagnosis of the reported console or proof
 of horn playback. Hosted checks and a physical-device retry remain pending.
+The single automatic review found that an empty close frame is represented by
+the WebSocket library's 1005 sentinel, not a peer-sent code. The diagnostic
+now treats it as unavailable; the focused race command above passed again with
+an empty-frame fixture. No additional automated review was requested.
 
 ## Tone Transmission Progress: 2026-12-07
 

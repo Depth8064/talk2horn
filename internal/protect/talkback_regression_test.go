@@ -65,6 +65,7 @@ func TestTalkbackCloseDiagnostics(t *testing.T) {
 	}{
 		{"permission", 4403, "WebSocket code 4403"},
 		{"normal", 1000, "WebSocket code 1000"},
+		{"empty close frame", int(websocket.StatusNoStatusRcvd), "without a WebSocket close code"},
 		{"abrupt", -1, "without a WebSocket close code"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
