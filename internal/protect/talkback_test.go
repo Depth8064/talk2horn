@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -513,6 +515,87 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 			if requests != 4 || upgrades != 1 || !errors.As(err, &closed) ||
 				len(progress) != 2 || progress[0].AuthMode != TalkbackAuthSession404 || progress[0].TokenStatus != 404 {
 				t.Fatalf("404 compatibility was not explicit or replayed after closure: %v %+v", err, progress)
+			}
+		})
+	}
+}
+
+type talkbackRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f talkbackRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type talkbackBodySignal struct {
+	io.ReadCloser
+	started chan struct{}
+	once    sync.Once
+}
+
+func (b *talkbackBodySignal) Read(p []byte) (int, error) {
+	b.once.Do(func() { close(b.started) })
+	return b.ReadCloser.Read(p)
+}
+
+func TestTalkbackCancellationAfterAuthorizationHeaders(t *testing.T) {
+	for _, stage := range []string{"bootstrap", "token"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			bodyRead := make(chan struct{})
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+					return
+				}
+				if (stage == "bootstrap" && r.URL.Path == "/proxy/protect/api/bootstrap") ||
+					(stage == "token" && r.URL.Path == "/proxy/protect/api/auth/token") {
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+					<-r.Context().Done()
+					return
+				}
+				if !serveTalkbackAuth(t, w, r) {
+					t.Error("authorization cancellation dialed or replayed")
+				}
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			transport := client.http.Transport
+			client.http.Transport = talkbackRoundTripper(func(r *http.Request) (*http.Response, error) {
+				response, err := transport.RoundTrip(r)
+				if err == nil && ((stage == "bootstrap" && r.URL.Path == "/proxy/protect/api/bootstrap") ||
+					(stage == "token" && r.URL.Path == "/proxy/protect/api/auth/token")) {
+					response.Body = &talkbackBodySignal{ReadCloser: response.Body, started: bodyRead}
+				}
+				return response, err
+			})
+			if err := client.SignIn(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+			frames := make([][]byte, 53)
+			for i := range frames {
+				frames[i] = frame
+			}
+			done := make(chan error, 1)
+			go func() { done <- client.TestTone(ctx, "fixture", frames, nil) }()
+			select {
+			case <-bodyRead:
+			case <-ctx.Done():
+				t.Fatal("authorization body read never started")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				var setup *TalkbackSetupError
+				if !errors.Is(err, context.Canceled) || !errors.As(err, &setup) || setup.Stage != stage || setup.HTTPStatus != 200 {
+					t.Fatalf("body cancellation lost its context or stage/status: %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("body cancellation did not stop setup promptly")
 			}
 		})
 	}

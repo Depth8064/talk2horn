@@ -96,6 +96,13 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 	authorization, err := c.talkbackToken(ctx)
 	if err != nil {
 		c.mu.Unlock()
+		if ctx.Err() != nil {
+			var setup *TalkbackSetupError
+			if errors.As(err, &setup) {
+				return &TalkbackSetupError{Stage: setup.Stage, HTTPStatus: setup.HTTPStatus, detail: ctx.Err()}
+			}
+			return ctx.Err()
+		}
 		return err
 	}
 	endpoint := *c.base

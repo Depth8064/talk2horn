@@ -40,6 +40,18 @@ live console request, horn playback or physical Stop behavior was verified.
 The new logs are intended to distinguish the next actual device failure rather
 than treating reference source or fixtures as a confirmed hardware fix.
 
+The single automatic review found cancellation after HTTP 200 response headers
+could lose its parent-context identity during bootstrap/token body reads.
+Restored parent-context normalization while retaining typed stage/status.
+Deterministic fixtures signal the first body read, rather than merely the server
+header flush, before canceling at each stage. The first header-only signal raced
+before the client had received headers and was corrected.
+`go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+'TestTalkbackCancellationAfterAuthorizationHeaders|TestTalkbackToken|TestTalkbackMints|TestTalkbackHandshakeLifetime|TestTalkbackCloseDiagnostics|TestToneGuardsAndStop'`
+passed after this fix. The first hosted run passed all native Go jobs, including
+Windows, and failed only the existing mobile MFA Cancel-button focus assertion.
+No automatic re-review was requested; final-head hosted evidence remains pending.
+
 ## Protect Audio Token And Read-Only Mode Diagnostics: 2026-12-07
 
 Inspected the authentication protocol in
