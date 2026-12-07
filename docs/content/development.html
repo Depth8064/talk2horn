@@ -43,7 +43,10 @@ minimal source-built FFmpeg separately. Native audio development requires FFmpeg
 Protect. The decoded-level/fade test skips explicitly when FFmpeg is unavailable;
 container publication checks the packaged encoder under its restricted runtime.
 Authenticated talkback uses the maintained <code>github.com/coder/websocket</code>
-client with the existing console TLS policy and cookie jar.</p>
+client with the existing console TLS and no-redirect policy. A separate streaming
+HTTP client sends only the TOKEN cookie selected from the signed-in REST session,
+without its cookie jar, CSRF header or whole-request timeout. A 15-second dial
+context and the operation's overall deadline bound connection setup.</p>
 <p>The Docker FFmpeg source URL/checksum and enabled components require manual
 upstream security review; Dependabot does not manage these source pins. Image
 scanning does not prove vulnerability coverage of custom statically linked C

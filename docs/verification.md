@@ -1,5 +1,36 @@
 # Verification
 
+## Reference-Compatible Talkback Handshake: 2026-12-07
+
+The owner reported a zero-frame closure on Protect 7.3.74 even with native
+talkback stopped and on another horn; native Protect talkback worked using the
+same account. This is operator evidence, not an assistant hardware test.
+Compared handshake/session behavior in
+[horn-player](https://github.com/richard-callis/horn-player/blob/c5c4d260fc2df33c1403383aecb893bee445cd04/app/protect.py),
+[protect-soundboard](https://github.com/pueblokc/protect-soundboard/blob/2ad7c1d569261a0ee742f3dda3ede91a527b603b/talkback.py)
+and [rosnicka_pa](https://github.com/nashai42/rosnicka_pa/blob/0bb60b747dbb54bf34cd60f8877b27b35a13755d/talkback.py).
+Aligned explicit TOKEN/Origin, omission of REST CSRF/unrelated cookies and the
+streaming-client lifetime; use a 15-second dial bound. Retained no-replay,
+non-burst pacing, TLS/redirect policy and transport-only shutdown. These sources
+do not establish compatibility with the reported Protect version.
+
+On Windows amd64:
+
+- `go test -race -count=1 ./internal/protect ./internal/web -run
+  'TestTalkback|TestSlowWrite|TestToneGuardsAndStop'`: passed, including a
+  simulated 3.25-second handshake independent of the REST timeout, cancellation
+  during connection setup, exact authentication headers and missing-cookie
+  rejection before dialing.
+- `make check`: passed with FFmpeg on PATH, including Go vet/race/build checks,
+  14 Node unit tests, 6 HTTP tests and 48 desktop/mobile browser tests.
+- `make check-security`: passed; npm audit and govulncheck reported no
+  vulnerabilities.
+- `make docs`: passed with Hugo on PATH.
+
+These are simulated-console checks, not a confirmed fix or proof of horn
+playback. Hosted exact-head and container checks and a physical retry remain
+pending.
+
 ## Talkback Close Diagnostics: 2026-12-07
 
 On Windows amd64, `go test -race -count=1 ./internal/web ./internal/protect

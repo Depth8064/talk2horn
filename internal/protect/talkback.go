@@ -55,13 +55,26 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 	endpoint.Scheme, endpoint.Path = "wss", "/proxy/protect/ws/talkback"
 	endpoint.RawQuery = url.Values{"speaker": {deviceID}}.Encode()
 	headers := http.Header{"Origin": {c.base.String()}}
-	if c.csrf != "" {
-		headers.Set("X-CSRF-Token", c.csrf)
+	for _, cookie := range c.http.Jar.Cookies(c.base) {
+		if cookie.Name == "TOKEN" && cookie.Value != "" {
+			headers.Set("Cookie", cookie.String())
+			break
+		}
 	}
+	if headers.Get("Cookie") == "" {
+		c.loggedIn = false
+		c.mu.Unlock()
+		return errors.New("Protect session cookie is unavailable; sign in again before testing audio")
+	}
+	// Keep the console's TLS and redirect policy, but send only TOKEN and let
+	// the operation contexts bound the handshake and stream, not REST timeouts.
+	streamClient := *c.http
+	streamClient.Timeout = 0
+	streamClient.Jar = nil
 	c.mu.Unlock()
-	dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	dialCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	conn, response, err := websocket.Dial(dialCtx, endpoint.String(), &websocket.DialOptions{
-		HTTPClient: c.http, HTTPHeader: headers, CompressionMode: websocket.CompressionDisabled,
+		HTTPClient: &streamClient, HTTPHeader: headers, CompressionMode: websocket.CompressionDisabled,
 	})
 	cancel()
 	if err != nil {
