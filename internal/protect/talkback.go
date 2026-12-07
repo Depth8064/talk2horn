@@ -181,9 +181,6 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 			return err
 		}
 	}
-	if err := waitUntil(readCtx, time.Now().Add(400*time.Millisecond)); err != nil {
-		return streamErr(err)
-	}
 	sent := 0
 	end, err := sendFrames(readCtx, frames, func(ctx context.Context, frame []byte) error {
 		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {

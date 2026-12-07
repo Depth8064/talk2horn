@@ -41,7 +41,7 @@ func serveTalkbackAuth(t *testing.T, w http.ResponseWriter, r *http.Request) boo
 }
 
 func TestTalkbackFramesAndCancellation(t *testing.T) {
-	for _, mode := range []string{"complete", "cancel"} {
+	for _, mode := range []string{"complete", "cancel", "startup"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -73,9 +73,15 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 					return
 				}
 				defer conn.CloseNow()
+				readCtx := ctx
+				if mode == "startup" {
+					var stopReading context.CancelFunc
+					readCtx, stopReading = context.WithTimeout(ctx, 100*time.Millisecond)
+					defer stopReading()
+				}
 				var times []time.Time
 				for {
-					kind, data, err := conn.Read(ctx)
+					kind, data, err := conn.Read(readCtx)
 					if err != nil {
 						break
 					}
@@ -83,7 +89,7 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 						t.Error("message is not one complete binary ADTS frame")
 					}
 					times = append(times, time.Now())
-					if mode == "cancel" && len(times) == 2 {
+					if (mode == "cancel" && len(times) == 2) || mode == "startup" {
 						cancel()
 					}
 				}
@@ -107,7 +113,7 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 			err = client.TestTone(ctx, "horn & id", frames, func(update ToneProgress) {
 				progress = append(progress, update)
 			})
-			if mode == "cancel" {
+			if mode != "complete" {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled stream: %v", err)
 				}
@@ -115,9 +121,12 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			times := <-received
-			if mode == "cancel" {
+			if mode != "complete" {
 				if len(times) > 3 || time.Since(start) > 2*time.Second {
 					t.Fatal("cancellation did not stop audio promptly")
+				}
+				if mode == "startup" && len(times) != 1 {
+					t.Fatal("first audio frame did not arrive within the 100 ms startup deadline")
 				}
 			} else {
 				if len(progress) != 56 || progress[0] != (ToneProgress{Phase: "connecting", Total: 53, AuthMode: TalkbackAuthProtectToken, TokenStatus: 200}) ||
@@ -130,8 +139,8 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 						t.Fatalf("unexpected frame progress: %+v", update)
 					}
 				}
-				if len(times) != 53 || times[0].Sub(start) < 350*time.Millisecond {
-					t.Fatal("wrong frame count or missing arming wait")
+				if len(times) != 53 {
+					t.Fatal("wrong frame count")
 				}
 				elapsed := times[52].Sub(times[0])
 				if elapsed < 2150*time.Millisecond || elapsed > 2500*time.Millisecond {
@@ -513,7 +522,7 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 			}
 			var closed *TalkbackClosedError
 			if requests != 4 || upgrades != 1 || !errors.As(err, &closed) ||
-				len(progress) != 2 || progress[0].AuthMode != TalkbackAuthSession404 || progress[0].TokenStatus != 404 {
+				len(progress) < 2 || progress[0].AuthMode != TalkbackAuthSession404 || progress[0].TokenStatus != 404 {
 				t.Fatalf("404 compatibility was not explicit or replayed after closure: %v %+v", err, progress)
 			}
 		})

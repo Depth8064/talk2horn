@@ -101,7 +101,9 @@ separate implementation and validation.</p>
 that the surrounding area is safe first, then check the sound confirmation.
 Choose a digital peak level from 0% (silence) to 100% and a duration from 1
 to 30 seconds; defaults are 1% and one second. The 440 Hz tone has fades and
-leading silence. Start low and increase gradually: 100% can be very loud and
+900 ms of leading silence, which starts streaming immediately after the audio
+WebSocket opens rather than waiting with no data. This is the amplifier warm-up
+interval, not a device-ready acknowledgement. Start low and increase gradually: 100% can be very loud and
 digital level does not determine physical loudness. Saved volume and alarms are not
 changed. Camera playback is not offered.</p>
 <p><strong>Stop test tone</strong> cancels a running encoder/stream; audio already
