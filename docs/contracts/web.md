@@ -138,7 +138,12 @@ or in response to a failed test. No camera playback or alarm/volume-setting writ
 Generate the adjustable tone with a separately packaged FFmpeg process, using only
 server-owned arguments. Native installs require FFmpeg on PATH. Encode and
 validate before opening the private Protect talkback WebSocket. Bound process
-time/output, session time and writes; send one complete AAC-LC ADTS frame per
+time/output, session time and writes. The WebSocket handshake explicitly sends
+only the current TOKEN cookie and console Origin, without the REST CSRF header
+or unrelated cookies. Use a separate HTTP client with the existing TLS and
+no-redirect policy, without the REST client's whole-request timeout or cookie
+jar. Missing session cookies require explicit sign-in before dialing.
+Send one complete AAC-LC ADTS frame per
 binary message, at nominal 1024/24000-second monotonic deadlines.
 After a scheduling hitch, shift remaining deadlines rather than burst catch-up
 frames; abort if cumulative correction exceeds the bounded tolerance.
@@ -172,7 +177,7 @@ must check the area and start low.
 
 Proposed implementation defaults: 440 Hz sine, 200 ms fades, 900 ms leading
 silence, 300 ms trailing silence, 24 kHz mono AAC-LC at 64 kbps;
-5-second encoder and 3-second dial bounds, 50-second total bound,
+5-second encoder and 15-second dial bounds, 50-second total bound,
 100 ms writes, and a cumulative scheduling correction limit of 250 ms plus
 10 ms for each frame after the first 53. Hitches over 20 ms count toward that
 limit; an individual hitch over 250 ms aborts. These constrain digital input,
@@ -294,6 +299,11 @@ This does not establish that loudness is the cause or that full level is safe.
 Later on 2026-12-07 the owner chose live transmission progress plus approximate
 tone timing, rather than a transmission-only indicator. This does not authorize
 claims about actual sound reaching the horn.
+Later on 2026-12-07 the owner requested alignment with researched horn clients.
+The handshake uses explicit TOKEN/Origin and a separate streaming HTTP client
+with a 15-second dial bound. This is compatibility alignment, not a confirmed
+diagnosis of the zero-frame closure on Protect 7.3.74. Existing no-replay,
+non-burst pacing and transport-only shutdown safeguards remain in place.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

@@ -123,6 +123,9 @@ on PATH with the AAC encoder and audio filters. Run
 <code>go run ./cmd/server -check-audio</code> to check local encoding without
 contacting Protect or emitting sound. The private WebSocket path is
 firmware-dependent; failures are surfaced rather than retried automatically.
+Talkback sends the signed-in session's TOKEN cookie and console Origin, without
+REST CSRF headers or unrelated cookies. Its handshake can take up to 15 seconds,
+within the overall 50-second test limit; Stop also cancels a pending connection.
 SIP and live paging remain unimplemented.</p>
 <h2>Configuration</h2>
 <p>The native binary reads exported environment variables, not dotenv files.</p>
