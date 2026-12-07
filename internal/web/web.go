@@ -682,7 +682,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		data.Error = "Audio test failed. " + err.Error()
 		status = http.StatusBadGateway
 	} else {
-		data.Notice = "Test tone transmitted and audio session closed. Confirm whether you heard it; transmission does not prove audible playback."
+		data.Notice = "Test tone transmitted and audio transport closed. Confirm whether you heard it; transmission does not prove audible playback."
 	}
 	s.render(w, r, data, status)
 }

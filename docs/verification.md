@@ -36,6 +36,16 @@ message and 80 ms slow-write regressions; an initial misplaced test block failed
 formatting and was moved to a separate test file before the passing run.
 Exact-head hosted CI after this correction remains pending.
 
+Hosted CI `47829130424` passed the preceding transport revision. A further
+review identified that the library's graceful close may indefinitely drain a
+withheld payload. The test now closes the underlying WebSocket transport after
+the drain interval without a close handshake. A raw TLS WebSocket fixture sends
+an incomplete data message and verifies prompt termination; the focused
+`go test -race -count=1 ./internal/protect -run 'TestTalkback|TestSlowWrite'`
+passed. The new fixture was initially inserted at the wrong scope and moved
+before the passing run. Physical horn behavior with transport-only close remains
+unverified; exact-head hosted CI and review are pending.
+
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
 (not the declared CI Node 24), Hugo 0.169.0 and the previously verified
 FFmpeg 9.1 development executable on the process-local PATH:

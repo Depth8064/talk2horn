@@ -15,13 +15,9 @@ import (
 )
 
 func TestTalkbackFramesAndCancellation(t *testing.T) {
-	for _, mode := range []string{"complete", "cancel", "close-timeout"} {
+	for _, mode := range []string{"complete", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
-			timeout := 8 * time.Second
-			if mode == "close-timeout" {
-				timeout = 3500 * time.Millisecond
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), timeout)
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			received := make(chan []time.Time, 1)
 			frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
@@ -57,10 +53,6 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 					if mode == "cancel" && len(times) == 2 {
 						cancel()
 					}
-					if mode == "close-timeout" && len(times) == 53 {
-						<-ctx.Done()
-						break
-					}
 				}
 				received <- times
 			}))
@@ -82,10 +74,6 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 			if mode == "cancel" {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled stream: %v", err)
-				}
-			} else if mode == "close-timeout" {
-				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 4*time.Second {
-					t.Fatalf("close handshake did not honor the session deadline: %v", err)
 				}
 			} else if err != nil {
 				t.Fatal(err)

@@ -142,6 +142,8 @@ time/output, session time and writes; send one complete AAC-LC ADTS frame per
 binary message, at nominal 1024/24000-second monotonic deadlines.
 After a scheduling hitch, shift remaining deadlines rather than burst catch-up
 frames; abort if cumulative correction exceeds the bounded tolerance.
+After the final drain, close the underlying WebSocket transport without waiting
+for a peer close handshake, which may stall on an incomplete payload.
 Do not expose console bodies, cookies, passwords or encoder stderr.
 
 Allow one nonqueued Protect operation at a time. Stop cancels encoding/streaming;
