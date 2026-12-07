@@ -1,0 +1,176 @@
+package protect
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sync/atomic"
+	"time"
+
+	"github.com/Depth8064/talk2horn/internal/audio"
+	"github.com/coder/websocket"
+)
+
+func (d Device) CanTestTone() bool {
+	return d.Resource == "speakers" && d.Type == "AI Horn Speaker" &&
+		d.IsAdopted != nil && *d.IsAdopted && (d.HasSpeaker == nil || *d.HasSpeaker)
+}
+
+func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte) error {
+	// Encode and validate before opening the WebSocket: opening it arms the horn.
+	validated, err := audio.Frames(bytes.Join(frames, nil))
+	if err != nil {
+		return err
+	}
+	frames = validated
+	c.mu.Lock()
+	if !c.loggedIn || c.mfaRequired {
+		c.mu.Unlock()
+		return errors.New("sign in to Protect before starting an audio test")
+	}
+	endpoint := *c.base
+	endpoint.Scheme, endpoint.Path = "wss", "/proxy/protect/ws/talkback"
+	endpoint.RawQuery = url.Values{"speaker": {deviceID}}.Encode()
+	headers := http.Header{"Origin": {c.base.String()}}
+	if c.csrf != "" {
+		headers.Set("X-CSRF-Token", c.csrf)
+	}
+	c.mu.Unlock()
+	dialCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	conn, response, err := websocket.Dial(dialCtx, endpoint.String(), &websocket.DialOptions{
+		HTTPClient: c.http, HTTPHeader: headers, CompressionMode: websocket.CompressionDisabled,
+	})
+	cancel()
+	if err != nil {
+		if response != nil && (response.StatusCode == 401 || response.StatusCode == 403) {
+			c.mu.Lock()
+			c.loggedIn = false
+			c.mu.Unlock()
+			return errors.New("Protect refused the audio session; sign in again and retry explicitly")
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("unable to open the Protect horn audio session; check permissions, firmware and connectivity")
+	}
+	defer conn.CloseNow()
+	stopClosing := context.AfterFunc(ctx, func() { conn.CloseNow() })
+	defer stopClosing()
+	readCtx, cancelRead := context.WithCancel(ctx)
+	defer cancelRead()
+	readError := make(chan error, 1)
+	readDone := make(chan struct{})
+	var closing atomic.Bool
+	go func() {
+		defer close(readDone)
+		_, _, err := conn.Reader(readCtx)
+		if err == nil {
+			readError <- errors.New("Protect sent an unexpected audio-session message")
+			cancelRead()
+			return
+		}
+		if !closing.Load() && readCtx.Err() == nil {
+			readError <- errors.New("Protect horn audio stream closed unexpectedly")
+			cancelRead()
+		}
+	}()
+	streamErr := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		select {
+		case err := <-readError:
+			return err
+		default:
+			return err
+		}
+	}
+	if err := waitUntil(readCtx, time.Now().Add(400*time.Millisecond)); err != nil {
+		return streamErr(err)
+	}
+	end, err := sendFrames(readCtx, frames, func(ctx context.Context, frame []byte) error {
+		return conn.Write(ctx, websocket.MessageBinary, frame)
+	})
+	if err != nil {
+		return streamErr(err)
+	}
+	if err := waitUntil(readCtx, end.Add(300*time.Millisecond)); err != nil {
+		return streamErr(err)
+	}
+	closing.Store(true)
+	// Terminate the transport without a close handshake: a peer may withhold
+	// message payload bytes while the library drains frames during Close.
+	closeErr := closeAudioSession(conn)
+	<-readDone
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	select {
+	case err := <-readError:
+		return err
+	default:
+	}
+	if closeErr != nil {
+		return errors.New("Protect audio session did not close")
+	}
+	return nil
+}
+
+func closeAudioSession(conn *websocket.Conn) error {
+	return conn.CloseNow()
+}
+
+func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context, []byte) error) (time.Time, error) {
+	start := time.Now()
+	var drift time.Duration
+	var lastComplete time.Time
+	interval := time.Second * audio.FrameSamples / audio.SampleRate
+	for i, frame := range frames {
+		deadline := start.Add(time.Duration(int64(i)*audio.FrameSamples) * time.Second / audio.SampleRate)
+		if !lastComplete.IsZero() && deadline.Before(lastComplete.Add(interval)) {
+			shift := lastComplete.Add(interval).Sub(deadline)
+			start = start.Add(shift)
+			deadline = deadline.Add(shift)
+			drift += shift
+		}
+		if err := waitUntil(ctx, deadline); err != nil {
+			return time.Time{}, err
+		}
+		// Shift the remaining deadlines after a hitch instead of bursting catch-up frames.
+		if late := time.Since(deadline); late > 20*time.Millisecond {
+			drift += late
+			start = start.Add(late)
+		}
+		if drift > 250*time.Millisecond {
+			return time.Time{}, fmt.Errorf("audio test stopped because scheduling drift reached %s; retry on an idle host", drift.Round(time.Millisecond))
+		}
+		writeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		err := write(writeCtx, frame)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return time.Time{}, ctx.Err()
+			}
+			return time.Time{}, errors.New("Protect horn audio stream interrupted")
+		}
+		lastComplete = time.Now()
+	}
+	return lastComplete.Add(interval), nil
+}
+
+func waitUntil(ctx context.Context, deadline time.Time) error {
+	if time.Until(deadline) <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

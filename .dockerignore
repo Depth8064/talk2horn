@@ -1,6 +1,9 @@
 **
 !go.mod
 !go.sum
+!LICENSE
+!LICENSE.websocket
+!Dockerfile
 !cmd/
 !cmd/**
 !internal/

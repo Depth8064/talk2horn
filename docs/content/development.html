@@ -37,6 +37,18 @@ credentials. Go tests separately cover bootstrap restrictions and restart persis
 configuration tests and handler tests near the implementation. For an individual
 package, run <code>go test -race ./internal/web</code>.</p>
 <h2>Dependencies and updates</h2>
+<p>The explicit horn test invokes FFmpeg as a bounded subprocess; Docker packages
+minimal source-built FFmpeg separately. Native audio development requires FFmpeg on PATH.
+<code>go run ./cmd/server -check-audio</code> validates encoding without contacting
+Protect. The decoded-level/fade test skips explicitly when FFmpeg is unavailable;
+container publication checks the packaged encoder under its restricted runtime.
+Authenticated talkback uses the maintained <code>github.com/coder/websocket</code>
+client with the existing console TLS policy and cookie jar.</p>
+<p>The Docker FFmpeg source URL/checksum and enabled components require manual
+upstream security review; Dependabot does not manage these source pins. Image
+scanning does not prove vulnerability coverage of custom statically linked C
+components. Retain the bundled FFmpeg source/build recipe and musl notices when
+redistributing. Native release archives include the WebSocket license notice.</p>
 <p>The service uses the maintained stable <code>go.yaml.in/yaml/v3</code> module
 for private settings; v4 was still prerelease during selection.
 The maintained Go <code>golang.org/x/net/ipv4</code> package supplies portable

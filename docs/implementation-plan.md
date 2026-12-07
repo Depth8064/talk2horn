@@ -43,7 +43,12 @@ multiple independent Protect consoles in one instance; initial testing can use
 one console. The implemented setup currently stores one connection. Do not treat
 that first-slice limitation as the final configuration model.
 
-Proposed follow-up, before persisting zone/device references:
+Owner sequencing decision on 2026-12-04: defer multi-console implementation
+until a working end-to-end prototype exists. The next prototype work is
+single-console physical horn playback, followed by zones and SIP. Multi-console
+support remains a requirement, not a prerequisite for that prototype.
+
+Proposed follow-up after the end-to-end prototype:
 
 - Give each configured console a stable application-owned ID and display name,
   with independent credentials, TLS settings, session state, and discovery status.
@@ -58,6 +63,17 @@ Proposed follow-up, before persisting zone/device references:
 
 These are design recommendations, not implemented support or approval of a
 specific migration format or cross-console failure policy.
+
+### Owner-selected prototype audio test (2026-12-04)
+
+After improving inventory filtering, the owner requested a gentle test tone
+before Talk integration and selected runtime FFmpeg generation rather than an
+embedded encoded asset. The implementation uses an explicitly confirmed,
+bounded single-horn test on an adopted AI Horn Speaker. It does not write
+Protect volume or alarm settings. Conservative digital level and fades do not
+prove safe physical loudness; the operator must check volume and surroundings.
+See WEB-007 for the prototype defaults, transport boundaries and acceptance
+cases. Physical playback remains an operator verification gate before SIP.
 
 ### API-key pairing and local detection feasibility (2026-12-04)
 

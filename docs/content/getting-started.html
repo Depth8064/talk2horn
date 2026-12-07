@@ -65,9 +65,11 @@ authentication. Speaker inventory via an API key does not establish live horn
 streaming support.</p>
 <h2>Inventory filters and diagnostics</h2>
 <p>After sign-in, select <strong>Discover devices</strong>. By default, devices
-explicitly reporting <strong>Speaker: No</strong> are hidden. Unknown capability
-remains visible so a horn is not excluded merely because firmware omits the
-flag. Offline state does not hide a device. Select <strong>Show all devices</strong>
+explicitly reporting <strong>Speaker: No</strong> or <strong>Adopted: No</strong>
+are hidden. Unknown capability or adoption remains visible so a horn is not
+excluded merely because firmware omits a flag. Offline state does not hide a
+device. This filter does not establish playback eligibility.
+Select <strong>Show all devices</strong>
 and apply the filter to inspect the full cached inventory without contacting
 the console again. The displayed counts distinguish hidden devices from an
 empty console response.</p>
@@ -91,6 +93,25 @@ still works without JavaScript. Review the remaining metadata before sharing.</p
 <p>Inventory visibility is not paging eligibility. Camera paging is out of scope;
 a model allowlist and any future cross-device synchronization policy require
 separate implementation and validation.</p>
+<h2>Single-horn audio test</h2>
+<p>An adopted <strong>AI Horn Speaker</strong> in the speakers collection offers
+<strong>Play gentle test tone</strong>. Lower its volume in Protect and check
+that the surrounding area is safe first, then check the sound confirmation.
+The test emits about one second of gently faded 440 Hz audio, with leading
+silence and about 1% peak digital amplitude (-40 dBFS). Low digital amplitude
+does not guarantee quiet physical playback. Saved volume and alarms are not
+changed. Camera playback is not offered.</p>
+<p><strong>Stop test tone</strong> cancels a running encoder/stream; audio already
+buffered in the horn may briefly continue. Only one Protect operation runs at a
+time, and connection saves are blocked during a test. A completed transmission
+does not prove the horn was audible: confirm what you heard. Do not repeatedly
+retry or increase volume to compensate for silence until the transport is checked.</p>
+<p>The Docker image includes FFmpeg. Native installations need <code>ffmpeg</code>
+on PATH with the AAC encoder and audio filters. Run
+<code>go run ./cmd/server -check-audio</code> to check local encoding without
+contacting Protect or emitting sound. The private WebSocket path is
+firmware-dependent; failures are surfaced rather than retried automatically.
+SIP and live paging remain unimplemented.</p>
 <h2>Configuration</h2>
 <p>The native binary reads exported environment variables, not dotenv files.</p>
 <table>

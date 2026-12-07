@@ -10,7 +10,8 @@ weight = 4
 
 Deliver a usable browser-first application incrementally. This slice covers
 single-administrator authentication, durable Protect connection settings, and
-read-only inventory. SIP, zones, playback, and FFmpeg integration are later work.
+read-only inventory and an explicit, bounded single-horn test tone. SIP, zones
+and live audio are later work.
 
 ## Ownership
 
@@ -58,9 +59,10 @@ Read `bootstrap.speakers`, `cameras`, and `chimes` when present. Distinguish an
 empty collection, absent capability metadata, and a failed request. Display
 device IDs, names, model/type, MAC, address, source collection and speaker flag.
 Inventory membership is not proof of horn playback support.
-By default hide only devices whose reported speaker flag is explicitly false.
-Retain unknown and true flags, regardless of collection, model or reported
-connection state. Offer Show all without discarding the full cached inventory.
+By default hide devices whose reported speaker or adoption flag is explicitly
+false. Retain devices with unknown or true flags on both fields, regardless of
+collection, model or reported connection state. Offer Show all without discarding
+the full cached inventory.
 Preserve the chosen view through sign-in and discovery submissions. Distinguish
 an empty inventory from a nonempty inventory entirely hidden by the filter.
 Expose allowlisted per-device diagnostics: collection, model key, type, firmware,
@@ -123,6 +125,41 @@ Implementation bounds proposed for review: approximately three seconds, one
 search at a time, at most 1,024 replies and 128 results. Surface socket errors
 and incomplete results rather than reporting them as an empty successful scan.
 
+### WEB-007: Explicit Single-Horn Test Tone
+
+Require application authentication, CSRF, the current connection generation,
+signed-in Protect access and an explicit sound confirmation. Select only an
+adopted device from the cached speakers collection whose reported type is
+AI Horn Speaker and whose speaker flag is not explicitly false. Unknown adoption
+is insufficient for playback; inventory visibility is a separate policy.
+Never play automatically during discovery, on GET, after authentication refresh
+or in response to a failed test. No camera playback or alarm/volume-setting writes.
+
+Generate the fixed tone with a separately packaged FFmpeg process, using only
+server-owned arguments. Native installs require FFmpeg on PATH. Encode and
+validate before opening the private Protect talkback WebSocket. Bound process
+time/output, session time and writes; send one complete AAC-LC ADTS frame per
+binary message, at nominal 1024/24000-second monotonic deadlines.
+After a scheduling hitch, shift remaining deadlines rather than burst catch-up
+frames; abort if cumulative correction exceeds the bounded tolerance.
+After the final drain, close the underlying WebSocket transport without waiting
+for a peer close handshake, which may stall on an incomplete payload.
+Do not expose console bodies, cookies, passwords or encoder stderr.
+
+Allow one nonqueued Protect operation at a time. Stop cancels encoding/streaming;
+request cancellation and timeout also release the process/socket and reservation.
+Reject connection saves during the test. Render success as transmission/session
+completion, not proof of audible playback. A stopped horn may drain buffered audio.
+Opening the private WebSocket arms a physical device; firmware compatibility and
+actual loudness require operator verification.
+
+Proposed implementation defaults: one second of 440 Hz sine at 0.01 peak linear
+amplitude (-40 dBFS), 200 ms fades, 900 ms leading silence, 300 ms trailing silence,
+24 kHz mono AAC-LC at 64 kbps; 3-second encoder/dial bounds, 12-second total bound,
+100 ms writes, and at most 250 ms cumulative scheduling correction after hitches
+over 20 ms. These constrain digital input, not the device's acoustic output.
+Warn the operator to lower Protect volume and check the area before confirming.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -165,7 +202,8 @@ exist yet.
 - The authenticator dialog focuses its input, supports keyboard cancellation,
   clears canceled/submitted codes in the enhanced UI and shows rejection/network
   errors inside it.
-- False speaker flags are hidden by default; unknown/true remain visible.
+- False speaker or adoption flags are hidden by default; devices with
+  unknown/true flags on both fields remain visible, even when disconnected.
   Show all restores hidden devices without another console request. Diagnostic
   output preserves unknown/false distinctions and never exposes raw secrets.
 - Missing/blank names get visibly generated model/short-ID labels, not guessed
@@ -173,6 +211,14 @@ exist yet.
   names/IDs/addresses/credentials; empty reports use an array, not null.
 - Copy failure shows a download alternative. Export does not contact the console,
   and saving connection settings invalidates the cached report.
+- Audio test rejects stale forms, cameras, unknown/unadopted selections and
+  missing confirmation without encoding or opening a stream.
+- Encoded/decoded tone checks cover signal peak, frequency, fades and silence.
+  TLS fixtures cover cookie/origin/destination, whole ADTS binary frames,
+  bounded pacing, cancellation and refusal without audio replay.
+- Overlap and saves are rejected during a test; Stop cancels encoding and releases
+  the operation. Browser failure remains visible; ordinary POST controls remain
+  available without JavaScript.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
 - Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
   not create repeated candidates. Socket errors and overlapping searches are visible.
@@ -206,6 +252,15 @@ hide explicit Speaker: No, retain unknowns, and inspect diagnostics before
 refining identification. A model allowlist is a possible later paging policy,
 not implemented here. Camera paging is not authorized in this scope; possible
 future camera support is conditional on resolving cross-device audio sync.
+
+Subsequent owner choice on 2026-12-04 adds explicit Adopted: No to the default
+filter. Unknown adoption remains visible, and Show all restores unadopted entries.
+This is inventory visibility, not playback eligibility. The owner prioritizes a
+real single-horn audio test before Talk integration.
+
+The owner requested a gentle test tone and selected runtime FFmpeg generation
+over a fixed embedded asset on 2026-12-04. This authorizes an explicit hardware
+test feature, not automatic sound or claims that full-volume playback is safe.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

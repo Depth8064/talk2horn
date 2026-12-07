@@ -1,5 +1,128 @@
 # Verification
 
+## Runtime Single-Horn Test Tone: 2026-12-04
+
+PR #8 review/hosted follow-up: Copilot identified that embedded `bytes.Buffer`
+exposed `ReadFrom`, bypassing the FFmpeg output limit, and that native archives
+omitted the WebSocket license. The bounded writer now uses a private buffer,
+with an `io.Copy` regression; the license is included in release archives.
+`go test -race -count=1 ./internal/audio` passed, as did `make docs` and
+`make check-workflows` after those fixes.
+
+Hosted CI `47427623422` built the initial Debian FFmpeg image and passed its
+restricted-runtime encoder/liveness smoke; its image scan failed on multiple
+distribution vulnerabilities. No scanner policy was relaxed. The revised
+image uses a minimal, static FFmpeg 9.1 source build in scratch, without network
+or GPL/nonfree components, with source, LGPL notice, build recipe, and musl
+source/notices bundled. Its build runs an encoder probe before packaging, and
+the restricted-runtime probe remains in CI. The source archive SHA-256 is
+`1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433`.
+The detached release signature verified using key fingerprint
+`FCF986EA15E6E293A5644F10B4322F04D67658D8` downloaded from the official FFmpeg
+site; GPG warned the key was not independently certified. Alpine's published
+APKBUILD supplies the musl source SHA-512. These checks do not prove upstream
+or statically linked C components vulnerability-free. Hosted validation of the
+revised image and native archive configuration is pending; local Docker remains
+unavailable.
+
+Hosted CI `47826539993` passed on the minimal static FFmpeg image, including its
+build-time encoder probe, restricted-container encoder/liveness smoke, image
+scan and native platform matrix. Copilot's next review found `CloseRead` can
+deadlock on an unexpected peer message and a slow successful write can induce a
+catch-up burst. The session now uses a context-bound reader and explicitly
+spreads frames after the previous write completes. `go test -race -count=1
+./internal/protect -run 'TestTalkback|TestSlowWrite'` passed with added unexpected
+message and 80 ms slow-write regressions; an initial misplaced test block failed
+formatting and was moved to a separate test file before the passing run.
+Exact-head hosted CI after this correction remains pending.
+
+Hosted CI `47829130424` passed the preceding transport revision. A further
+review identified that the library's graceful close may indefinitely drain a
+withheld payload. The test now closes the underlying WebSocket transport after
+the drain interval without a close handshake. A raw TLS WebSocket fixture sends
+an incomplete data message and verifies prompt termination; the focused
+`go test -race -count=1 ./internal/protect -run 'TestTalkback|TestSlowWrite'`
+passed. The new fixture was initially inserted at the wrong scope and moved
+before the passing run. Physical horn behavior with transport-only close remains
+unverified; exact-head hosted CI and review are pending.
+
+CI rerun `47832781005` failed the withheld-payload regression on the macOS
+Intel runner because its 53-frame setup reached the sender's 250 ms scheduling
+drift bound before the fixture sent the header. The stream-error fixture now
+sends the withheld payload after two frames. A separate direct shutdown test
+exercises a withheld payload without depending on sustained pacing. The focused
+transport race command passed locally. Temporarily substituting the prior
+graceful close caused the direct shutdown test to fail as expected; the
+transport-only close was restored. The macOS result requires fresh verification.
+
+Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
+(not the declared CI Node 24), Hugo 0.169.0 and the previously verified
+FFmpeg 9.1 development executable on the process-local PATH:
+
+- `go test -race -count=1 ./internal/audio ./internal/protect -run
+  'TestFrames|TestFFmpegTone|TestTalkback'`: the initial audio checks passed,
+  but transport checks failed the original scheduling guard on this host.
+  A misplaced handler block also caused an initial formatting failure and was
+  moved to file scope.
+- `go test -race -count=1 ./internal/protect -run '^TestTalkback'`: passed after
+  bounded deadline correction replaced abort-on-first-hitch behavior.
+  A later close-timeout regression initially exposed cancellation returning
+  success during concurrent close; the final focused run passed after correction.
+- `go test -race -count=1 ./internal/web -run
+  'TestToneGuardsAndStop|TestMutationAndSessionBoundaries|TestDiscoveryUI'`:
+  passed eligibility, confirmation, CSRF, cancellation and filter checks.
+- `npm run test:e2e -- --grep "tone test"`: passed all four browser projects.
+- `make check`: passed with FFmpeg available, including native decoded-signal
+  tests, Go vet/race tests/format/build, 14 Node unit tests, 6 HTTP tests,
+  40 browser tests, assets and 3 contract checks. The final close-timeout
+  correction was subsequently verified by the focused transport run above.
+- `make docs`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+- `make check-workflows`: passed workflow policy and actionlint.
+- `go run ./cmd/server -check-audio`: passed, producing 53 complete AAC-LC
+  24 kHz mono ADTS frames without any Protect request.
+- `make check-container`: attempted but blocked by the unavailable local Docker
+  Linux engine. No local image build, Linux encoder run or image scan is claimed.
+
+Decoded checks require peak amplitude between 0.004 and 0.0125, verify a 440 Hz
+signal, gentle fades, leading/trailing silence and a bounded duration. TLS
+fixtures verify cookie/origin/destination, one whole ADTS binary frame per
+message, pacing without bursts, cancellation, close deadlines and refusal
+without replay or console-body disclosure. Handler tests reject cameras,
+unknown/unadopted devices, stale forms, missing confirmation, overlap and saves
+during a test. Stop waits for bounded cleanup before rendering idle controls.
+Browser tests use synthetic tone responses; no-JavaScript tone markup is checked
+by handlers, not a complete browser-driven audio lifecycle.
+
+No real account, console or horn was accessed. The packaged minimal FFmpeg build
+differs from the native development encoder and requires hosted container
+validation. Audible volume, firmware compatibility and actual horn playback
+remain operator checks; transmission is not proof of sound. This slice is not
+yet published in a dev image.
+
+## Explicit Adoption Inventory Filter: 2026-12-04
+
+Owner-selected behavior adds explicit Adopted: No to the existing Speaker: No
+default filter. Unknown adoption/capability remains visible; connection state
+does not determine visibility.
+
+Executed locally on native Windows amd64:
+
+- `go test -race -count=1 ./internal/web -run '^TestDiscoveryUI$'`: passed.
+  The first run failed a new assertion that assumed diagnostic device order;
+  the corrected assertion counts unadopted records independently of sorting.
+- `make check`: passed Go vet/race tests/format/build, 14 Node unit tests,
+  6 HTTP tests, 36 browser tests, embedded assets and 3 contract checks.
+- `make docs`: passed with Hugo 0.169.0.
+
+Handler regressions cover hiding unadopted entries with true/unknown speaker
+flags, retaining adopted-but-disconnected entries and unknown adoption,
+restoring hidden entries from cache without console requests, and retaining
+them in sanitized diagnostics. The visibility filter is not a playback allowlist.
+No real console or audio test was executed. Workflow, security and container
+checks were not rerun; those surfaces and dependencies are unchanged. This slice
+is not yet published in a dev image.
+
 ## PR #7 Clipboard Review Correction: 2026-12-04
 
 Copilot review identified that awaiting diagnostics before calling `writeText`
