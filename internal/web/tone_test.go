@@ -1,8 +1,10 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -27,12 +29,17 @@ func TestToneGuardsAndStop(t *testing.T) {
 	frameReceived := make(chan struct{}, 1)
 	var closeEarly atomic.Bool
 	var closeAfter atomic.Int32
+	var bootstrapStatus, tokenStatus, upgrades atomic.Int32
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/login" {
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
 			return
 		}
 		if r.URL.Path == "/proxy/protect/api/bootstrap" {
+			if status := bootstrapStatus.Load(); status != 0 {
+				http.Error(w, "private-bootstrap-body", int(status))
+				return
+			}
 			w.Header().Set("X-CSRF-Token", "fixture-csrf")
 			io.WriteString(w, `{}`)
 			return
@@ -40,6 +47,10 @@ func TestToneGuardsAndStop(t *testing.T) {
 		if r.URL.Path == "/proxy/protect/api/auth/token" {
 			if r.Method != http.MethodPost || r.Header.Get("X-CSRF-Token") != "fixture-csrf" {
 				t.Error("missing audio-token authorization")
+			}
+			if status := tokenStatus.Load(); status != 0 {
+				http.Error(w, "private-token-body", int(status))
+				return
 			}
 			io.WriteString(w, `{"token":"fixture-audio-token"}`)
 			return
@@ -49,6 +60,7 @@ func TestToneGuardsAndStop(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		upgrades.Add(1)
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			t.Error(err)
@@ -103,9 +115,10 @@ func TestToneGuardsAndStop(t *testing.T) {
 	yes, no := true, false
 	entered := make(chan audio.ToneOptions, 1)
 	var encodes atomic.Int32
+	var logs bytes.Buffer
 	s := &server{
 		store: store, pages: pages, client: client, signedIn: true, discovered: true,
-		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), discoverySlots: make(chan struct{}, 1),
+		logger: slog.New(slog.NewTextHandler(&logs, nil)), discoverySlots: make(chan struct{}, 1),
 		devices: []protect.Device{
 			{ID: "horn", Name: "Test horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
 			{ID: "other", Name: "Other horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
@@ -235,6 +248,7 @@ func TestToneGuardsAndStop(t *testing.T) {
 		}
 		return frames, nil
 	}
+	tokenStatus.Store(http.StatusNotFound)
 	go func() {
 		response := httptest.NewRecorder()
 		s.testTone(response, request(form), auth.Session{})
@@ -253,11 +267,15 @@ func TestToneGuardsAndStop(t *testing.T) {
 			Phase       string `json:"phase"`
 			FramesSent  int    `json:"frames_sent"`
 			TotalFrames int    `json:"total_frames"`
+			Notice      string `json:"notice"`
 		}
 		if err := json.Unmarshal(status.Body.Bytes(), &sending); err != nil {
 			t.Fatal(err)
 		}
 		if sending.Phase == "sending" && sending.FramesSent > 0 && sending.TotalFrames == 53 {
+			if sending.Notice != toneCompatibilityNotice {
+				t.Fatal("compatibility was not visible during the test")
+			}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -270,15 +288,22 @@ func TestToneGuardsAndStop(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatal("stop request failed during transmission")
 	}
+	if !strings.Contains(response.Body.String(), toneCompatibilityNotice) {
+		t.Fatal("Stop response omitted compatibility notice")
+	}
 	select {
 	case result := <-done:
 		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "Audio test stopped") {
 			t.Fatal("stream did not stop cleanly")
 		}
+		if !strings.Contains(result.Body.String(), toneCompatibilityNotice) {
+			t.Fatal("stopped result omitted compatibility notice")
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream did not stop promptly")
 	}
 
+	tokenStatus.Store(0)
 	closeEarly.Store(true)
 	response = httptest.NewRecorder()
 	s.testTone(response, request(form), auth.Session{})
@@ -301,5 +326,25 @@ func TestToneGuardsAndStop(t *testing.T) {
 	count, err := strconv.Atoi(match[1])
 	if err != nil || count < 2 {
 		t.Fatalf("mid-stream closure reported incorrect sent frame count: %s", match[1])
+	}
+	bootstrapStatus.Store(http.StatusNotFound)
+	before := upgrades.Load()
+	response = httptest.NewRecorder()
+	s.testTone(response, request(form), auth.Session{})
+	if response.Code != http.StatusBadGateway || upgrades.Load() != before ||
+		!strings.Contains(response.Body.String(), "bootstrap request returned HTTP 404") ||
+		!strings.Contains(response.Body.String(), "Attempt: 5.") {
+		t.Fatal("bootstrap failure did not identify its stage and attempt without dialing")
+	}
+	for _, want := range []string{"attempt=1", "attempt=5", `phase=preparing`, "auth_mode=session_cookie_404",
+		"token_http_status=404", fmt.Sprintf("frames_sent=%d", count), "close_status=1000", "stage=bootstrap", "http_status=404", "elapsed_ms="} {
+		if !strings.Contains(logs.String(), want) {
+			t.Fatalf("attempt log missing %s: %s", want, logs.String())
+		}
+	}
+	for _, private := range []string{"private-", "fixture", console.URL, "horn &", "token="} {
+		if strings.Contains(logs.String(), private) {
+			t.Fatalf("attempt log leaked %s", private)
+		}
 	}
 }

@@ -58,6 +58,7 @@ function monitorTone(form, resuming = false) {
           else if (seconds < 0.9 + status.duration) message = 'Sending estimated tone portion.';
           else message = 'Sending estimated trailing silence.';
         }
+        if (message && status.notice) message += ` ${status.notice}`;
         setPhase(message ?? 'Audio test status unavailable.');
         bar.max = Math.max(status.total_frames, 1);
         bar.value = status.frames_sent;

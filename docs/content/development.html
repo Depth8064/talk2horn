@@ -48,8 +48,15 @@ HTTP client sends a fresh Protect token in the query, X-Token header and TOKEN
 cookie, with console Origin but without the REST cookie jar, CSRF header or
 whole-request timeout. Each explicit test first uses the signed-in REST session
 to GET bootstrap for CSRF and POST <code>/proxy/protect/api/auth/token</code>.
-Responses are bounded and authorization failures do not fall back or replay
-audio. Never log token-bearing URLs. REST requests retain their 10-second bound;
+Responses are bounded. Only token POST 404 after successful bootstrap selects
+the current session TOKEN for the same query/header/cookie handshake, with a
+logged warning and visible compatibility notice. All other authorization
+failures stop; audio is never replayed. Typed setup errors distinguish bootstrap,
+token and WebSocket stages with HTTP status. Server logs use an in-memory attempt
+number, phase changes, authentication mode, frame totals, elapsed time and numeric
+close status (-1 means unavailable; 1005 means empty close frame), without
+credentials or raw remote messages. Never log token-bearing
+URLs. REST requests retain their 10-second bound;
 a 15-second dial context and the overall operation deadline also bound setup.
 Speaker mode is read-only cached inventory metadata, not changed by tests.</p>
 <p>The Docker FFmpeg source URL/checksum and enabled components require manual

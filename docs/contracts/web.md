@@ -145,10 +145,22 @@ time/output, session time and writes. For each explicitly requested test, use th
 signed-in REST session to GET Protect bootstrap for current CSRF, then POST
 `/proxy/protect/api/auth/token`. Require a nonempty, bounded, cookie-safe token;
 send it in the WebSocket `token` query, `X-Token` header and TOKEN cookie, with
-console Origin, without REST CSRF or unrelated cookies. Authorization failures,
-unsupported endpoints and malformed responses fail visibly before dialing;
-do not silently fall back to the login cookie. A 401/403 requires explicit
+console Origin, without REST CSRF or unrelated cookies. If and only if bootstrap
+succeeds and the token POST returns HTTP 404, use the current bounded,
+cookie-safe session TOKEN in the same three handshake locations. Log a warning
+and show the compatibility notice in live progress and the final result,
+including failed/stopped results. This selects authentication before opening a
+stream, not a replay after failure. Bootstrap failures, other token statuses,
+redirects, malformed responses and transport failures stop before dialing.
+A 401/403 requires explicit
 sign-in and a new confirmed test. Never expose token-bearing URLs.
+Errors identify bootstrap, token acquisition or WebSocket upgrade separately,
+with numeric HTTP status when available. Assign each accepted test an in-memory
+attempt number, shown on failures and in structured start/progress/result logs.
+Log selected authentication mode, phase changes, frame count, elapsed time,
+and raw numeric close status (documenting library sentinels separately from
+peer-sent codes), not every frame or credentials, device
+identifiers, remote bodies, close reasons or token-bearing URLs.
 Use a separate HTTP client with the existing TLS and
 no-redirect policy, without the REST client's whole-request timeout or cookie
 jar. Missing session cookies require explicit sign-in before dialing.
@@ -206,8 +218,10 @@ exist yet.
 - An explicit audio test obtains fresh Protect authorization before dialing,
   uses the returned token consistently in the WebSocket query/header/cookie,
   and never follows authorization redirects or exposes token-bearing errors.
-- Refused, unsupported or malformed token responses stop without dialing,
-  falling back to the login cookie or replaying audio; Stop cancels preflight.
+- Token-endpoint 404 after successful bootstrap uses the current session token
+  once, with a visible/logged warning; it never replays after stream failure.
+- Bootstrap 404 and refused/malformed/other failed token responses stop without
+  dialing or falling back; Stop cancels preflight. Errors/logs distinguish stages.
 - Cached diagnostics include the reported speaker mode (unknown when absent)
   without writing speaker settings or inferring that the horn is transmitting.
 - Fresh startup without a bootstrap secret fails clearly.
@@ -329,6 +343,15 @@ Token acquisition/query/header behavior follows protocol observations in that
 reference, not copied implementation; hardware compatibility is unverified.
 This supersedes the earlier login-cookie-only handshake, not the no-replay,
 TLS/redirect, pacing or shutdown safeguards.
+
+Later on 2026-12-07 the owner reported an authorization HTTP 404 after updating
+and requested clearer per-attempt diagnostics, delegating the next compatibility
+step. The implementation choice is a visible session-token path only for token
+POST 404 after successful bootstrap, matching the reference's optional-token
+concept without its broad failure fallback. The prior mandatory-token behavior
+blocked before dialing. Its generic error did not prove which endpoint failed;
+the token endpoint is suspected, not hardware-verified. No mode or codec change
+is authorized by this follow-up.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;
