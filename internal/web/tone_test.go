@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/json"
 	"html/template"
 	"io"
 	"log/slog"
@@ -17,16 +18,36 @@ import (
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
+	"github.com/coder/websocket"
 )
 
 func TestToneGuardsAndStop(t *testing.T) {
+	frameReceived := make(chan struct{}, 1)
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/auth/login" {
-			t.Error("rejected/canceled test contacted an audio endpoint")
+		if r.URL.Path == "/api/auth/login" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+			return
+		}
+		if r.URL.Path != "/proxy/protect/ws/talkback" {
+			t.Error("unexpected audio endpoint")
 			http.NotFound(w, r)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+			select {
+			case frameReceived <- struct{}{}:
+			default:
+			}
+		}
 	}))
 	defer console.Close()
 	settings := config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true}
@@ -113,6 +134,18 @@ func TestToneGuardsAndStop(t *testing.T) {
 	if options := <-entered; options != (audio.ToneOptions{LevelPercent: 100, DurationSeconds: 30}) {
 		t.Fatalf("selected settings not passed to encoder: %+v", options)
 	}
+	status := httptest.NewRecorder()
+	s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
+	var progress struct {
+		Phase    string `json:"phase"`
+		DeviceID string `json:"device_id"`
+		Duration int    `json:"duration"`
+		Level    int    `json:"level"`
+	}
+	if err := json.Unmarshal(status.Body.Bytes(), &progress); err != nil ||
+		progress.Phase != "preparing" || progress.DeviceID != "horn" || progress.Duration != 30 || progress.Level != 100 {
+		t.Fatalf("unexpected active status: %+v, %v", progress, err)
+	}
 	response := httptest.NewRecorder()
 	s.testTone(response, request(form), auth.Session{})
 	if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 1 {
@@ -146,6 +179,9 @@ func TestToneGuardsAndStop(t *testing.T) {
 			s.tone != nil || len(s.discoverySlots) != 0 {
 			t.Fatal("stop failed to cancel encoding or release the operation")
 		}
+		if !strings.Contains(result.Body.String(), "Test stopped; buffered sound may continue briefly.") {
+			t.Fatal("stopped state was not shown on the horn")
+		}
 		if !strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="100"`) ||
 			!strings.Contains(result.Body.String(), `name="tone_duration" min="1" max="30" step="1" value="30"`) ||
 			!strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="1"`) ||
@@ -154,5 +190,62 @@ func TestToneGuardsAndStop(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stop did not cancel encoding promptly")
+	}
+	status = httptest.NewRecorder()
+	s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
+	if err := json.Unmarshal(status.Body.Bytes(), &progress); err != nil || progress.Phase != "idle" || strings.Contains(status.Body.String(), "horn") {
+		t.Fatalf("status did not clear on stop: %s (%v)", status.Body.String(), err)
+	}
+
+	s.encodeTone = func(_ context.Context, _ audio.ToneOptions) ([][]byte, error) {
+		frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+		frames := make([][]byte, 53)
+		for i := range frames {
+			frames[i] = frame
+		}
+		return frames, nil
+	}
+	go func() {
+		response := httptest.NewRecorder()
+		s.testTone(response, request(form), auth.Session{})
+		done <- response
+	}()
+	select {
+	case <-frameReceived:
+	case <-time.After(3 * time.Second):
+		t.Fatal("audio frame was not sent")
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		status = httptest.NewRecorder()
+		s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
+		var sending struct {
+			Phase       string `json:"phase"`
+			FramesSent  int    `json:"frames_sent"`
+			TotalFrames int    `json:"total_frames"`
+		}
+		if err := json.Unmarshal(status.Body.Bytes(), &sending); err != nil {
+			t.Fatal(err)
+		}
+		if sending.Phase == "sending" && sending.FramesSent > 0 && sending.TotalFrames == 53 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sent frames not reflected in status: %s", status.Body.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	response = httptest.NewRecorder()
+	s.stopTone(response, request(form), auth.Session{})
+	if response.Code != http.StatusOK {
+		t.Fatal("stop request failed during transmission")
+	}
+	select {
+	case result := <-done:
+		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "Audio test stopped") {
+			t.Fatal("stream did not stop cleanly")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("stream did not stop promptly")
 	}
 }

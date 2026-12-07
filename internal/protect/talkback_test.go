@@ -70,7 +70,10 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 				frames[i] = frame
 			}
 			start := time.Now()
-			err = client.TestTone(ctx, "horn & id", frames)
+			var progress []ToneProgress
+			err = client.TestTone(ctx, "horn & id", frames, func(update ToneProgress) {
+				progress = append(progress, update)
+			})
 			if mode == "cancel" {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled stream: %v", err)
@@ -84,6 +87,15 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 					t.Fatal("cancellation did not stop audio promptly")
 				}
 			} else {
+				if len(progress) != 55 || progress[0].Phase != "arming" ||
+					progress[len(progress)-1] != (ToneProgress{Phase: "draining", FramesSent: 53, Total: 53}) {
+					t.Fatalf("unexpected progress sequence: %+v", progress)
+				}
+				for i, update := range progress[1 : len(progress)-1] {
+					if update != (ToneProgress{Phase: "sending", FramesSent: i + 1, Total: 53}) {
+						t.Fatalf("unexpected frame progress: %+v", update)
+					}
+				}
 				if len(times) != 53 || times[0].Sub(start) < 350*time.Millisecond {
 					t.Fatal("wrong frame count or missing arming wait")
 				}
@@ -126,7 +138,7 @@ func TestTalkbackRefusalRequiresExplicitSignIn(t *testing.T) {
 	for i := range frames {
 		frames[i] = frame
 	}
-	err = client.TestTone(context.Background(), "fixture", frames)
+	err = client.TestTone(context.Background(), "fixture", frames, nil)
 	if err == nil || strings.Contains(err.Error(), "private-response") || upgrades != 1 || client.Authenticated() {
 		t.Fatal("refused session leaked its body, replayed audio, or retained authentication")
 	}

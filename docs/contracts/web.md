@@ -153,6 +153,15 @@ completion, not proof of audible playback. A stopped horn may drain buffered aud
 Opening the private WebSocket arms a physical device; firmware compatibility and
 actual loudness require operator verification.
 
+For an active test, show the selected horn's server-reported preparation,
+connection, arming, successful frame writes, draining and stopping states.
+Display frame progress and an approximate leading-silence/tone/trailing-silence
+indicator based on sent audio duration; 0% level is silence. The indicator is an
+estimate of source content, not a claim of horn playback or audibility. Show a
+local completed, stopped or failed result when available. Status access requires
+application authentication, and polling failures must be visible without
+claiming that the test stopped. The normal POST remains usable without JS.
+
 Allow integer digital peak levels from 0% (silence) to 100% and tone durations
 from 1 to 30 seconds; default to 1% and one second. Reject invalid inputs before
 encoding or opening the horn. Higher digital levels can be loud and the operator
@@ -226,6 +235,9 @@ exist yet.
 - Encoded/decoded tone checks cover signal peak, frequency, fades and silence.
   TLS fixtures cover cookie/origin/destination, whole ADTS binary frames,
   bounded pacing, cancellation and refusal without audio replay.
+- Actual frame-write progress is visible only to authenticated users; the
+  selected horn shows approximate source phases, failure and stop states without
+  asserting physical playback.
 - Overlap and saves are rejected during a test; Stop cancels encoding and releases
   the operation. Browser failure remains visible; ordinary POST controls remain
   available without JavaScript.
@@ -274,6 +286,9 @@ test feature, not automatic sound or claims that full-volume playback is safe.
 On 2026-12-07 the owner reported not hearing the test and requested adjustable
 digital level from 0 to 100% and duration from 1 to 30 seconds to investigate.
 This does not establish that loudness is the cause or that full level is safe.
+Later on 2026-12-07 the owner chose live transmission progress plus approximate
+tone timing, rather than a transmission-only indicator. This does not authorize
+claims about actual sound reaching the horn.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

@@ -1,5 +1,21 @@
 # Verification
 
+## Tone Transmission Progress: 2026-12-07
+
+On Windows amd64, `go test -race -count=1 ./internal/web ./internal/protect
+-run 'TestToneGuardsAndStop|TestTalkbackFramesAndCancellation'` passed,
+including authenticated fixture WebSocket writes, live frame counts and Stop.
+The focused Chromium tone-flow and resumed-monitoring tests passed, including
+polling failure/recovery and estimated silence/tone phases. An initial browser
+fixture used an impossible frame count for its selected duration; it was
+corrected before the passing run. `make docs` and the final `make check` passed;
+48 browser tests covered Chromium, Firefox, WebKit and mobile Chromium, including
+polling cleanup and an unknown outcome after a failed test request.
+
+These are simulated transmission and browser checks, not evidence that a
+physical horn played or stopped sound. Source-phase boundaries are estimates;
+encoder, network and device buffering can shift actual playback.
+
 ## Adjustable Tone: 2026-12-07
 
 On Windows amd64 with FFmpeg on PATH, focused race tests checked input
