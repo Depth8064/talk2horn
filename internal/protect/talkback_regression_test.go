@@ -51,7 +51,7 @@ func TestTalkbackUnexpectedMessageStopsPromptly(t *testing.T) {
 		frames[i] = frame
 	}
 	start := time.Now()
-	err = client.TestTone(ctx, "fixture", frames)
+	err = client.TestTone(ctx, "fixture", frames, nil)
 	if err == nil || !strings.Contains(err.Error(), "unexpected audio-session message") || time.Since(start) > 2*time.Second {
 		t.Fatalf("unexpected message did not terminate session promptly: %v", err)
 	}
@@ -168,7 +168,7 @@ func TestTalkbackWithheldPayloadStopsStream(t *testing.T) {
 		frames[i] = frame
 	}
 	start := time.Now()
-	err = client.TestTone(ctx, "fixture", frames)
+	err = client.TestTone(ctx, "fixture", frames, nil)
 	if err == nil || !strings.Contains(err.Error(), "unexpected audio-session message") || time.Since(start) > 4*time.Second {
 		t.Fatalf("withheld payload blocked or hid shutdown failure: %v", err)
 	}

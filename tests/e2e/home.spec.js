@@ -243,7 +243,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
   const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
   const fragment = message => `<p role="alert">${message}</p>
-    <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-disabled-elt="find button">
+    <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-disabled-elt="find button" data-tone-form>
       <input type="hidden" name="csrf" value="${csrf}">
       <input type="hidden" name="connection_generation" value="${generation}">
       <input type="hidden" name="device_id" value="fixture-horn">
@@ -252,6 +252,11 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <label><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound.</label>
       <button type="submit">Play test tone</button>
     </form>
+    <div data-tone-progress hidden>
+      <p data-tone-phase role="status">Waiting for the test to start.</p>
+      <progress aria-label="Audio frames sent" max="1" value="0"></progress>
+      <p data-tone-count></p>
+    </div>
     <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace">
       <input type="hidden" name="csrf" value="${csrf}">
       <input type="hidden" name="connection_generation" value="${generation}">
@@ -262,6 +267,13 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     contentType: 'text/html', body: fragment('Check the horn volume first.'),
   }));
   let requests = 0;
+  let progressRequests = 0;
+  let progress = { phase: 'arming', device_id: 'fixture-horn', frames_sent: 0, total_frames: 310, duration: 12, level: 25 };
+  await page.route('**/protect/tone-status', route => {
+    progressRequests++;
+    if (progress === null) return route.fulfill({ status: 503 });
+    return route.fulfill({ json: progress });
+  });
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   await page.route('**/protect/test-tone', async route => {
@@ -284,16 +296,84 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   const play = page.getByRole('button', { name: 'Play test tone' });
   await play.click();
   expect(requests).toBe(0);
+  expect(progressRequests).toBe(0);
   await page.getByLabel('Tone level (% digital peak)').fill('25');
   await page.getByLabel('Tone duration (seconds)').fill('12');
   await page.getByRole('checkbox', { name: 'I understand this will play sound.' }).check();
   await play.click();
   await expect(play).toBeDisabled();
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Audio session open; waiting before transmission.');
+  progress = { ...progress, phase: 'sending', frames_sent: 10 };
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated leading silence.');
+  progress = { ...progress, frames_sent: 60 };
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated tone portion.');
+  await expect(page.locator('[data-tone-count]')).toHaveText('60 of 310 audio frames sent');
+  await expect(page.getByRole('progressbar', { name: 'Audio frames sent' })).toHaveAttribute('value', '60');
+  progress = { ...progress, frames_sent: 306 };
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated trailing silence.');
+  progress = { ...progress, level: 0 };
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Sending silence (0% level).');
+  progress = null;
+  await expect(page.locator('[data-tone-phase]')).toContainText('Progress unavailable');
+  progress = { phase: 'draining', device_id: 'fixture-horn', frames_sent: 310, total_frames: 310, duration: 12, level: 25 };
+  await expect(page.locator('[data-tone-phase]')).toContainText('All frames sent');
   release();
   await expect(page.getByRole('alert')).toContainText('Audio test failed');
   await expect(play).toBeEnabled();
+  const completedRequests = progressRequests;
+  await page.waitForTimeout(1200);
+  expect(progressRequests).toBe(completedRequests);
   await page.getByRole('button', { name: 'Stop test tone' }).click();
   await expect(page.getByRole('status')).toContainText('No audio test is running');
+});
+
+test('tone progress reports an unknown outcome if the test request fails', async ({ page }) => {
+  await page.goto('/');
+  await page.route('**/settings/protect', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<article><form action="/protect/test-tone" hx-post="/protect/test-tone" hx-target="#workspace" data-tone-form>
+      <input name="device_id" value="horn"><button type="submit">Play test tone</button></form>
+      <div data-tone-progress hidden><p data-tone-phase role="status"></p>
+        <progress aria-label="Audio frames sent" max="1" value="0"></progress><p data-tone-count></p></div></article>`,
+  }));
+  await page.route('**/protect/tone-status', route => route.fulfill({
+    json: { phase: 'arming', device_id: 'horn', frames_sent: 0, total_frames: 53 },
+  }));
+  await page.route('**/protect/test-tone', route => route.abort());
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await page.getByRole('button', { name: 'Play test tone' }).click();
+  await expect(page.locator('[data-tone-phase]')).toContainText('audio status is unknown');
+  await expect(page.getByRole('progressbar', { name: 'Audio frames sent' })).toBeHidden();
+});
+
+test('tone progress resumes for an already active test and stops polling after it ends', async ({ page }) => {
+  await page.goto('/');
+  let requests = 0;
+  let running = true;
+  await page.route('**/protect/tone-status', route => {
+    requests++;
+    return route.fulfill({ json: running
+      ? { phase: 'sending', device_id: 'horn', frames_sent: 35, total_frames: 75, duration: 2, level: 20 }
+      : { phase: 'idle' } });
+  });
+  await page.route('**/settings/protect', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<article>
+      <form data-tone-form data-tone-active><input name="device_id" value="horn"></form>
+      <div data-tone-progress hidden><p data-tone-phase role="status"></p>
+        <progress aria-label="Audio frames sent" max="1" value="0"></progress><p data-tone-count></p></div>
+    </article>`,
+  }));
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated tone portion.');
+  await expect(page.locator('[data-tone-count]')).toHaveText('35 of 75 audio frames sent');
+  running = false;
+  await expect(page.locator('[data-tone-phase]')).toHaveText('No test is running; the previous result is unavailable.');
+  const completedRequests = requests;
+  await page.waitForTimeout(1200);
+  expect(requests).toBe(completedRequests);
 });
 
 test('forms work without JavaScript', async ({ browser, baseURL }, testInfo) => {

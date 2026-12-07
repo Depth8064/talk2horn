@@ -107,6 +107,12 @@ buffered in the horn may briefly continue. Only one Protect operation runs at a
 time, and connection saves are blocked during a test. A completed transmission
 does not prove the horn was audible: confirm what you heard. If gradual adjustments
 remain inaudible, the transport or device compatibility may be the cause.</p>
+<p>With JavaScript enabled, the horn card shows the preparation and transmission
+state, a sent-frame progress bar and an approximate indication of the tone and
+surrounding silence. The timeline is based on frames sent, not on sound heard at
+the horn; encoding, network and device buffering can shift playback. Completion,
+stop and errors are shown on the horn card. Without JavaScript, the result appears
+after the request finishes.</p>
 <p>The Docker image includes FFmpeg. Native installations need <code>ffmpeg</code>
 on PATH with the AAC encoder and audio filters. Run
 <code>go run ./cmd/server -check-audio</code> to check local encoding without

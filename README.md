@@ -37,6 +37,8 @@ Adopted AI Horn Speakers offer a confirmed **Play test tone** and
 the device, and 100% may be loud. Lower its Protect volume, check the area and
 start low. The test does not change saved volume
 or alarms. A transmitted tone is not proof of audible playback.
+The horn card shows sent-frame progress and an approximate tone/silence indicator;
+it cannot confirm actual horn playback.
 Docker includes FFmpeg; native audio tests require it on PATH.
 `go run ./cmd/server -check-audio` checks encoding locally without emitting sound.
 

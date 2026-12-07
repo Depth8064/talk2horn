@@ -49,9 +49,11 @@ type pageData struct {
 	HiddenDevices        int
 	ConsoleInfo          protect.ConsoleInfo
 	AudioTesting         bool
+	AudioDeviceID        string
 	ToneDeviceID         string
 	ToneLevel            int
 	ToneDuration         int
+	ToneResult           string
 }
 
 type diagnosticsReport struct {
@@ -100,10 +102,15 @@ type server struct {
 }
 
 type toneSession struct {
-	deviceID string
-	cancel   context.CancelFunc
-	stopped  bool
-	done     chan struct{}
+	deviceID    string
+	cancel      context.CancelFunc
+	stopped     bool
+	done        chan struct{}
+	phase       string
+	framesSent  int
+	totalFrames int
+	duration    int
+	level       int
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -153,6 +160,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /protect/sign-in", s.authorize(s.signIn))
 	mux.Handle("POST /protect/find-consoles", s.authorize(s.searchConsoles))
 	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
+	mux.Handle("GET /protect/tone-status", s.authorize(s.toneStatus))
 	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
 	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
@@ -384,6 +392,9 @@ func (s *server) data(session auth.Session) pageData {
 		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
 		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration, SignedIn: s.signedIn,
 		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil, ToneLevel: 1, ToneDuration: 1}
+	if s.tone != nil {
+		data.AudioDeviceID = s.tone.deviceID
+	}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -620,6 +631,31 @@ func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session aut
 	}
 }
 
+func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
+	status := struct {
+		Phase       string `json:"phase"`
+		DeviceID    string `json:"device_id,omitempty"`
+		FramesSent  int    `json:"frames_sent"`
+		TotalFrames int    `json:"total_frames"`
+		Duration    int    `json:"duration"`
+		Level       int    `json:"level"`
+	}{Phase: "idle"}
+	s.mu.Lock()
+	if operation := s.tone; operation != nil {
+		status.Phase = operation.phase
+		status.DeviceID = operation.deviceID
+		status.FramesSent = operation.framesSent
+		status.TotalFrames = operation.totalFrames
+		status.Duration = operation.duration
+		status.Level = operation.level
+	}
+	s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if err := json.NewEncoder(w).Encode(status); err != nil {
+		s.logger.Warn("writing tone status failed", "error", err)
+	}
+}
+
 func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.Session) {
 	level, levelErr := strconv.Atoi(r.PostForm.Get("tone_level"))
 	duration, durationErr := strconv.Atoi(r.PostForm.Get("tone_duration"))
@@ -661,7 +697,8 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		err = errors.New("confirm that this test will emit sound and that the horn's volume and surroundings are safe")
 	}
 	client := s.client
-	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{})}
+	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
+		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent}
 	if err == nil {
 		s.tone = operation
 	}
@@ -676,7 +713,21 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	frames, err := s.encodeTone(encodeCtx, options)
 	encodeCancel()
 	if err == nil {
-		err = client.TestTone(ctx, deviceID, frames)
+		s.mu.Lock()
+		if !operation.stopped {
+			operation.phase = "connecting"
+			operation.totalFrames = len(frames)
+		}
+		s.mu.Unlock()
+		err = client.TestTone(ctx, deviceID, frames, func(progress protect.ToneProgress) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if !operation.stopped {
+				operation.phase = progress.Phase
+				operation.framesSent = progress.FramesSent
+				operation.totalFrames = progress.Total
+			}
+		})
 	}
 	s.mu.Lock()
 	stopped := operation.stopped
@@ -689,12 +740,15 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	data.ToneDeviceID, data.ToneLevel, data.ToneDuration = deviceID, options.LevelPercent, options.DurationSeconds
 	status := http.StatusOK
 	if stopped && errors.Is(err, context.Canceled) {
+		data.ToneResult = "stopped"
 		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
 	} else if err != nil {
+		data.ToneResult = "failed"
 		s.logger.Warn("horn audio test failed", "error", err)
 		data.Error = "Audio test failed. " + err.Error()
 		status = http.StatusBadGateway
 	} else {
+		data.ToneResult = "completed"
 		data.Notice = "Test tone transmitted and audio transport closed. Confirm whether you heard it; transmission does not prove audible playback."
 	}
 	s.render(w, r, data, status)
@@ -707,6 +761,7 @@ func (s *server) stopTone(w http.ResponseWriter, r *http.Request, session auth.S
 	matches := operation != nil && operation.deviceID == r.PostForm.Get("device_id")
 	if !stale && matches {
 		s.tone.stopped = true
+		s.tone.phase = "stopping"
 		s.tone.cancel()
 	}
 	s.mu.Unlock()
@@ -732,6 +787,9 @@ func (s *server) stopTone(w http.ResponseWriter, r *http.Request, session auth.S
 	} else if !matches {
 		data.Notice = "No audio test is running on this horn."
 	} else {
+		data.ToneDeviceID = operation.deviceID
+		data.ToneLevel, data.ToneDuration = operation.level, operation.duration
+		data.ToneResult = "stopped"
 		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
 	}
 	s.render(w, r, data, status)

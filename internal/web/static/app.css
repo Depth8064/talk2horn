@@ -56,6 +56,9 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .device-icon { background: #e7f2ef; color: #24645a; border-radius: .4rem; padding: .7rem; font-size: .7rem; font-weight: 750; }
 .device-diagnostics { margin-top: 1.25rem; font-size: .75rem; }
 .device-diagnostics summary { cursor: pointer; min-height: 44px; padding-top: .75rem; }
+.tone-progress { margin: 1rem 0; padding: .8rem; border: 1px solid #c7dcd5; border-radius: .5rem; background: #f3f9f6; font-size: .8rem; }
+.tone-progress p { margin: 0 0 .4rem; }
+.tone-progress progress { display: block; width: 100%; accent-color: #126a65; margin: .5rem 0; }
 .mfa-dialog { position: static; width: min(100%, 28rem); max-width: calc(100vw - 2rem); border: 1px solid #c7d4d8; border-radius: .8rem; padding: 1.75rem; color: #172f39; overflow-wrap: anywhere; }
 .mfa-dialog:modal { position: fixed; margin: auto; max-height: calc(100dvh - 2rem); }
 .mfa-dialog::backdrop { background: #102e37b3; }

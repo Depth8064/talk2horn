@@ -87,7 +87,7 @@
       <details class="device-diagnostics"><summary>Device diagnostics</summary><dl><dt>Collection</dt><dd>{{.Resource}}</dd><dt>Model key</dt><dd>{{if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>Reported type</dt><dd>{{if .Type}}{{.Type}}{{else}}Unknown{{end}}</dd><dt>Firmware</dt><dd>{{if .FirmwareVersion}}{{.FirmwareVersion}}{{else}}Unknown{{end}}</dd><dt>Adopted</dt><dd>{{.AdoptionStatus}}</dd><dt>Connected flag</dt><dd>{{.ConnectionStatus}}</dd><dt>Reported state</dt><dd>{{if .State}}{{.State}}{{else}}Unknown{{end}}</dd></dl></details>
       {{if .CanTestTone}}
       <p class="muted">Audio test: faded 440 Hz tone with leading silence. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
-      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
         <input type="hidden" name="device_id" value="{{.ID}}">
@@ -97,6 +97,13 @@
         <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
         <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
+      <div class="tone-progress" data-tone-progress {{if not (and (eq $.ToneDeviceID .ID) $.ToneResult)}}hidden{{end}}>
+        <p data-tone-phase role="status">{{if eq $.ToneDeviceID .ID}}{{if eq $.ToneResult "completed"}}Transmission finished; the audio session is closed.{{else if eq $.ToneResult "stopped"}}Test stopped; buffered sound may continue briefly.{{else if eq $.ToneResult "failed"}}Test failed; see the error above.{{else}}Waiting for the test to start.{{end}}{{else}}Waiting for the test to start.{{end}}</p>
+        <progress aria-label="Audio frames sent" max="1" value="{{if and (eq $.ToneDeviceID .ID) (eq $.ToneResult "completed")}}1{{else}}0{{end}}" {{if and (eq $.ToneDeviceID .ID) (or (eq $.ToneResult "stopped") (eq $.ToneResult "failed"))}}hidden{{end}}></progress>
+        <p data-tone-count></p>
+        <small>Estimated source timing, not horn playback. Network and horn buffering may delay sound.</small>
+      </div>
+      <noscript><small>Live transmission progress requires JavaScript. The test result appears after the request finishes.</small></noscript>
       <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace" hx-swap="innerHTML">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">

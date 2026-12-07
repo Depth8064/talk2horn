@@ -108,6 +108,9 @@ func TestBootstrapAndRestart(t *testing.T) {
 	if got := b.request("GET", "/", nil, nil); got.Code != 303 || got.Header().Get("Location") != "/login" {
 		t.Fatal("unprotected home")
 	}
+	if got := b.request("GET", "/protect/tone-status", nil, nil); got.Code != 303 || got.Header().Get("Location") != "/login" {
+		t.Fatal("unprotected tone status")
+	}
 	if got := b.login(initialPassword); got.Header().Get("Location") != "/password" {
 		t.Fatal("missing forced replacement")
 	}
@@ -118,9 +121,9 @@ func TestBootstrapAndRestart(t *testing.T) {
 	}, nil); got.Code != 422 {
 		t.Fatal("bootstrap password reused as replacement")
 	}
-	for _, path := range []string{"/", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles"} {
+	for _, path := range []string{"/", "/protect/tone-status", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles"} {
 		method := "GET"
-		if path != "/" {
+		if path != "/" && path != "/protect/tone-status" {
 			method = "POST"
 		}
 		if got := b.request(method, path, nil, nil); got.Header().Get("Location") != "/password" {

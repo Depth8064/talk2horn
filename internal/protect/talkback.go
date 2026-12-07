@@ -19,7 +19,13 @@ func (d Device) CanTestTone() bool {
 		d.IsAdopted != nil && *d.IsAdopted && (d.HasSpeaker == nil || *d.HasSpeaker)
 }
 
-func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte) error {
+type ToneProgress struct {
+	Phase      string
+	FramesSent int
+	Total      int
+}
+
+func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte, report func(ToneProgress)) error {
 	// Encode and validate before opening the WebSocket: opening it arms the horn.
 	validated, err := audio.Frames(bytes.Join(frames, nil))
 	if err != nil {
@@ -57,6 +63,12 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte)
 		return errors.New("unable to open the Protect horn audio session; check permissions, firmware and connectivity")
 	}
 	defer conn.CloseNow()
+	update := func(phase string, sent int) {
+		if report != nil {
+			report(ToneProgress{Phase: phase, FramesSent: sent, Total: len(frames)})
+		}
+	}
+	update("arming", 0)
 	stopClosing := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stopClosing()
 	readCtx, cancelRead := context.WithCancel(ctx)
@@ -91,12 +103,19 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte)
 	if err := waitUntil(readCtx, time.Now().Add(400*time.Millisecond)); err != nil {
 		return streamErr(err)
 	}
+	sent := 0
 	end, err := sendFrames(readCtx, frames, func(ctx context.Context, frame []byte) error {
-		return conn.Write(ctx, websocket.MessageBinary, frame)
+		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+			return err
+		}
+		sent++
+		update("sending", sent)
+		return nil
 	})
 	if err != nil {
 		return streamErr(err)
 	}
+	update("draining", sent)
 	if err := waitUntil(readCtx, end.Add(300*time.Millisecond)); err != nil {
 		return streamErr(err)
 	}

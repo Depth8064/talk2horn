@@ -1,4 +1,102 @@
+const toneMonitors = new WeakMap();
+
+function monitorTone(form, resuming = false) {
+  if (toneMonitors.has(form)) return toneMonitors.get(form);
+  const display = form.parentElement.querySelector('[data-tone-progress]');
+  const phase = display.querySelector('[data-tone-phase]');
+  const count = display.querySelector('[data-tone-count]');
+  const bar = display.querySelector('progress');
+  const device = form.querySelector('input[name="device_id"]').value;
+  const setPhase = message => { if (phase.textContent !== message) phase.textContent = message; };
+  const clearProgress = () => { bar.max = 1; bar.value = 0; count.textContent = ''; };
+  let stopped = false;
+  let timer;
+  let request;
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+    request?.abort();
+    toneMonitors.delete(form);
+  };
+  toneMonitors.set(form, stop);
+  display.hidden = false;
+  bar.hidden = false;
+  clearProgress();
+  setPhase('Waiting for the server to start the test.');
+
+  async function poll() {
+    if (stopped || !form.isConnected) { stop(); return; }
+    request = new AbortController();
+    const deadline = setTimeout(() => request.abort(), 3000);
+    try {
+      const response = await fetch('/protect/tone-status', { credentials: 'same-origin', signal: request.signal });
+      if (!response.ok || !response.headers.get('Content-Type')?.startsWith('application/json')) {
+        throw new Error('Status unavailable');
+      }
+      const status = await response.json();
+      if (stopped || !form.isConnected) return;
+      if (status.phase === 'idle') {
+        clearProgress();
+        setPhase(resuming ? 'No test is running; the previous result is unavailable.' : 'Waiting for the server to start the test.');
+        if (resuming) { stop(); return; }
+      } else if (status.device_id !== device) {
+        clearProgress();
+        setPhase('Another horn test is running.');
+      } else {
+        const messages = {
+          preparing: 'Preparing audio.',
+          connecting: 'Opening the audio session.',
+          arming: 'Audio session open; waiting before transmission.',
+          draining: 'All frames sent; allowing the audio session to drain.',
+          stopping: 'Stopping the audio session.',
+        };
+        let message = messages[status.phase];
+        if (status.phase === 'sending') {
+          const seconds = status.frames_sent * 1024 / 24000;
+          if (status.level === 0) message = 'Sending silence (0% level).';
+          else if (seconds < 0.9) message = 'Sending estimated leading silence.';
+          else if (seconds < 0.9 + status.duration) message = 'Sending estimated tone portion.';
+          else message = 'Sending estimated trailing silence.';
+        }
+        setPhase(message ?? 'Audio test status unavailable.');
+        bar.max = Math.max(status.total_frames, 1);
+        bar.value = status.frames_sent;
+        count.textContent = status.total_frames ? `${status.frames_sent} of ${status.total_frames} audio frames sent` : '';
+      }
+    } catch {
+      if (!stopped && form.isConnected) {
+        clearProgress();
+        setPhase('Progress unavailable; the test may still be running. Use Stop if needed.');
+      }
+    } finally {
+      clearTimeout(deadline);
+    }
+    if (!stopped) timer = setTimeout(poll, 500);
+  }
+  poll();
+  return stop;
+}
+
+function resumeToneMonitors() {
+  document.querySelectorAll('[data-tone-form][data-tone-active]').forEach(form => monitorTone(form, true));
+}
+
+document.addEventListener('DOMContentLoaded', resumeToneMonitors);
+document.addEventListener('htmx:afterSwap', resumeToneMonitors);
 document.addEventListener('htmx:beforeRequest', event => {
+  const form = event.detail.elt.closest('form');
+  if (form?.matches('[data-tone-form]')) {
+    const stop = monitorTone(form);
+    event.detail.xhr.addEventListener('loadend', () => {
+      stop();
+      if (form.isConnected) {
+        const display = form.parentElement.querySelector('[data-tone-progress]');
+        display.querySelector('[data-tone-phase]').textContent = 'Request ended; audio status is unknown. Check the error and use Stop if needed.';
+        display.querySelector('progress').hidden = true;
+        display.querySelector('[data-tone-count]').textContent = '';
+      }
+    }, { once: true });
+  }
   const code = event.detail.elt.closest('form')?.querySelector('input[name="mfa_code"]');
   if (code) code.value = '';
   for (const error of document.querySelectorAll('#request-error, [data-request-error]')) {
