@@ -44,9 +44,14 @@ Protect. The decoded-level/fade test skips explicitly when FFmpeg is unavailable
 container publication checks the packaged encoder under its restricted runtime.
 Authenticated talkback uses the maintained <code>github.com/coder/websocket</code>
 client with the existing console TLS and no-redirect policy. A separate streaming
-HTTP client sends only the TOKEN cookie selected from the signed-in REST session,
-without its cookie jar, CSRF header or whole-request timeout. A 15-second dial
-context and the operation's overall deadline bound connection setup.</p>
+HTTP client sends a fresh Protect token in the query, X-Token header and TOKEN
+cookie, with console Origin but without the REST cookie jar, CSRF header or
+whole-request timeout. Each explicit test first uses the signed-in REST session
+to GET bootstrap for CSRF and POST <code>/proxy/protect/api/auth/token</code>.
+Responses are bounded and authorization failures do not fall back or replay
+audio. Never log token-bearing URLs. REST requests retain their 10-second bound;
+a 15-second dial context and the overall operation deadline also bound setup.
+Speaker mode is read-only cached inventory metadata, not changed by tests.</p>
 <p>The Docker FFmpeg source URL/checksum and enabled components require manual
 upstream security review; Dependabot does not manage these source pins. Image
 scanning does not prove vulnerability coverage of custom statically linked C

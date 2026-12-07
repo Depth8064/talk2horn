@@ -1,5 +1,45 @@
 # Verification
 
+## Protect Audio Token And Read-Only Mode Diagnostics: 2026-12-07
+
+Inspected the authentication protocol in
+[VoIP to Horns](https://github.com/YesTechie/voiptohorns-install/blob/f1c25ac18df09655add48502c6c1da913ff585ff/protect_discovery.py)
+and its
+[WebSocket setup](https://github.com/YesTechie/voiptohorns-install/blob/f1c25ac18df09655add48502c6c1da913ff585ff/talkback.py).
+Independently implemented fresh Protect-token acquisition per explicit test and
+query/X-Token/TOKEN authentication. Unlike that reference, authorization errors
+are surfaced without a silent login-cookie fallback. Owner chose read-only
+speaker-mode diagnostics and retained 24 kHz; no device settings are written.
+The source comparison is not proof of hardware compatibility.
+
+Executed on Windows amd64:
+
+- `go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+  'TestTalkback|TestSlowWrite|TestToneGuardsAndStop|TestProtect'`: passed.
+- `go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+  'TestTalkbackToken|TestTalkbackMints|TestProtect'`: passed, including distinct
+  login/Protect tokens, URL encoding, per-attempt minting, malformed/oversized
+  responses, 401/403 invalidation, refusal without replay/fallback, no redirects,
+  redacted errors and cancellation during token acquisition.
+- `GOFLAGS='-p=1 -timeout=20m' make check`: passed with FFmpeg on PATH, including
+  Go vet/race/build checks, 14 Node tests, 6 HTTP tests, 48 desktop/mobile browser
+  tests, assets and contract structure checks. Full Go tests also cover the
+  reported/unknown cached mode in rendered diagnostics and sanitized exports.
+- `make docs`: passed with Hugo on PATH.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+
+Initial concurrent focused/full runs hit the existing short-stream pacing
+limit under load. The first full run also exceeded Go's default 10-minute
+package-test limit while running password hashing tests. The handshake-lifetime
+fixture's old 50 ms REST timeout failed the new preflight; it now uses 3 seconds,
+still shorter than its 3.25-second simulated WebSocket handshake. The final
+serial full run passed without changing production timing or pacing bounds.
+
+No live Protect request or physical playback was performed. Native Linux/macOS,
+hosted checks and container validation were not run in this slice. Workflow and
+container source surfaces are unchanged. This fix is not yet a confirmed
+resolution of the operator's Protect 7.3.74 zero-frame closure.
+
 ## Reference-Compatible Talkback Handshake: 2026-12-07
 
 The owner reported a zero-frame closure on Protect 7.3.74 even with native

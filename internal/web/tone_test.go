@@ -32,6 +32,18 @@ func TestToneGuardsAndStop(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
 			return
 		}
+		if r.URL.Path == "/proxy/protect/api/bootstrap" {
+			w.Header().Set("X-CSRF-Token", "fixture-csrf")
+			io.WriteString(w, `{}`)
+			return
+		}
+		if r.URL.Path == "/proxy/protect/api/auth/token" {
+			if r.Method != http.MethodPost || r.Header.Get("X-CSRF-Token") != "fixture-csrf" {
+				t.Error("missing audio-token authorization")
+			}
+			io.WriteString(w, `{"token":"fixture-audio-token"}`)
+			return
+		}
 		if r.URL.Path != "/proxy/protect/ws/talkback" {
 			t.Error("unexpected audio endpoint")
 			http.NotFound(w, r)
