@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Depth8064/talk2horn/internal/audio"
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
@@ -49,20 +50,21 @@ func TestToneGuardsAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	yes, no := true, false
-	entered := make(chan struct{}, 1)
+	entered := make(chan audio.ToneOptions, 1)
 	var encodes atomic.Int32
 	s := &server{
 		store: store, pages: pages, client: client, signedIn: true, discovered: true,
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), discoverySlots: make(chan struct{}, 1),
 		devices: []protect.Device{
 			{ID: "horn", Name: "Test horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
+			{ID: "other", Name: "Other horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
 			{ID: "unadopted", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &no},
 			{ID: "unknown", Type: "AI Horn Speaker", Resource: "speakers"},
 			{ID: "camera", Type: "UVC G6 180", Resource: "cameras", IsAdopted: &yes, HasSpeaker: &yes},
 		},
-		encodeTone: func(ctx context.Context) ([][]byte, error) {
+		encodeTone: func(ctx context.Context, options audio.ToneOptions) ([][]byte, error) {
 			encodes.Add(1)
-			entered <- struct{}{}
+			entered <- options
 			<-ctx.Done()
 			return nil, ctx.Err()
 		},
@@ -81,24 +83,36 @@ func TestToneGuardsAndStop(t *testing.T) {
 		{"connection_generation": {"0"}, "device_id": {"camera"}, "confirm_audio": {"yes"}},
 		{"connection_generation": {"0"}, "device_id": {"forged"}, "confirm_audio": {"yes"}},
 	} {
+		form.Set("tone_level", "1")
+		form.Set("tone_duration", "1")
 		response := httptest.NewRecorder()
 		s.testTone(response, request(form), auth.Session{})
 		if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 0 {
 			t.Fatal("invalid selection or unconfirmed/stale request started audio")
 		}
-		if strings.Count(response.Body.String(), `action="/protect/test-tone"`) != 1 ||
+		if strings.Count(response.Body.String(), `action="/protect/test-tone"`) != 2 ||
 			!strings.Contains(response.Body.String(), `value="yes" required`) {
 			t.Fatal("tone controls were offered for ineligible devices or without confirmation")
 		}
 	}
-	form := url.Values{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}}
+	for _, settings := range [][2]string{{"-1", "1"}, {"101", "1"}, {"1", "0"}, {"1", "31"}, {"1.5", "1"}, {"1", ""}} {
+		form := url.Values{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "tone_level": {settings[0]}, "tone_duration": {settings[1]}}
+		response := httptest.NewRecorder()
+		s.testTone(response, request(form), auth.Session{})
+		if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 0 {
+			t.Fatalf("invalid tone settings accepted: %v", settings)
+		}
+	}
+	form := url.Values{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "tone_level": {"100"}, "tone_duration": {"30"}}
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		response := httptest.NewRecorder()
 		s.testTone(response, request(form), auth.Session{})
 		done <- response
 	}()
-	<-entered
+	if options := <-entered; options != (audio.ToneOptions{LevelPercent: 100, DurationSeconds: 30}) {
+		t.Fatalf("selected settings not passed to encoder: %+v", options)
+	}
 	response := httptest.NewRecorder()
 	s.testTone(response, request(form), auth.Session{})
 	if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 1 {
@@ -131,6 +145,12 @@ func TestToneGuardsAndStop(t *testing.T) {
 		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "Audio test stopped") ||
 			s.tone != nil || len(s.discoverySlots) != 0 {
 			t.Fatal("stop failed to cancel encoding or release the operation")
+		}
+		if !strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="100"`) ||
+			!strings.Contains(result.Body.String(), `name="tone_duration" min="1" max="30" step="1" value="30"`) ||
+			!strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="1"`) ||
+			!strings.Contains(result.Body.String(), `name="tone_duration" min="1" max="30" step="1" value="1"`) {
+			t.Fatal("selected settings were not retained or another horn lost its quiet defaults")
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stop did not cancel encoding promptly")

@@ -31,10 +31,11 @@ Unnamed devices get clearly marked model/short-ID labels. Copy or download
 sanitized diagnostics from the cached inventory to investigate firmware and
 capability differences without exporting names, IDs, addresses or credentials.
 
-Adopted AI Horn Speakers offer a confirmed **Play gentle test tone** and
-**Stop test tone**. The one-second, faded signal is encoded by FFmpeg at about
-1% peak amplitude; physical loudness still depends on the device. Lower its
-Protect volume and check the area first. The test does not change saved volume
+Adopted AI Horn Speakers offer a confirmed **Play test tone** and
+**Stop test tone**. Set digital peak level from 0% to 100% and duration from
+1 to 30 seconds; defaults are 1% and one second. Physical loudness depends on
+the device, and 100% may be loud. Lower its Protect volume, check the area and
+start low. The test does not change saved volume
 or alarms. A transmitted tone is not proof of audible playback.
 Docker includes FFmpeg; native audio tests require it on PATH.
 `go run ./cmd/server -check-audio` checks encoding locally without emitting sound.
@@ -101,7 +102,7 @@ cmd/server/       process wiring, lifecycle, health probe
 internal/config/  validated environment configuration and durable YAML settings
 internal/auth/    password hashing, bounded sessions and login rate limits
 internal/protect/ authenticated console discovery and bounded horn talkback
-internal/audio/   fixed test-tone FFmpeg encoding and strict ADTS validation
+internal/audio/   adjustable test-tone FFmpeg encoding and strict ADTS validation
 internal/web/     HTTP handlers, HTML layouts/partials, embedded assets
 tests/            JS/unit, API, desktop/mobile browser regressions
 scripts/          test, security, CI/release and repository setup helpers

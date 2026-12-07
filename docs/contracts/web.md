@@ -135,7 +135,7 @@ is insufficient for playback; inventory visibility is a separate policy.
 Never play automatically during discovery, on GET, after authentication refresh
 or in response to a failed test. No camera playback or alarm/volume-setting writes.
 
-Generate the fixed tone with a separately packaged FFmpeg process, using only
+Generate the adjustable tone with a separately packaged FFmpeg process, using only
 server-owned arguments. Native installs require FFmpeg on PATH. Encode and
 validate before opening the private Protect talkback WebSocket. Bound process
 time/output, session time and writes; send one complete AAC-LC ADTS frame per
@@ -153,11 +153,19 @@ completion, not proof of audible playback. A stopped horn may drain buffered aud
 Opening the private WebSocket arms a physical device; firmware compatibility and
 actual loudness require operator verification.
 
-Proposed implementation defaults: one second of 440 Hz sine at 0.01 peak linear
-amplitude (-40 dBFS), 200 ms fades, 900 ms leading silence, 300 ms trailing silence,
-24 kHz mono AAC-LC at 64 kbps; 3-second encoder/dial bounds, 12-second total bound,
-100 ms writes, and at most 250 ms cumulative scheduling correction after hitches
-over 20 ms. These constrain digital input, not the device's acoustic output.
+Allow integer digital peak levels from 0% (silence) to 100% and tone durations
+from 1 to 30 seconds; default to 1% and one second. Reject invalid inputs before
+encoding or opening the horn. Higher digital levels can be loud and the operator
+must check the area and start low.
+
+Proposed implementation defaults: 440 Hz sine, 200 ms fades, 900 ms leading
+silence, 300 ms trailing silence, 24 kHz mono AAC-LC at 64 kbps;
+5-second encoder and 3-second dial bounds, 50-second total bound,
+100 ms writes, and a cumulative scheduling correction limit of 250 ms plus
+10 ms for each frame after the first 53. Hitches over 20 ms count toward that
+limit; an individual hitch over 250 ms aborts. These constrain digital input,
+not the device's acoustic output.
+The HTTP response write timeout is 55 seconds to accommodate the bounded test.
 Warn the operator to lower Protect volume and check the area before confirming.
 
 ## Dependencies
@@ -213,6 +221,8 @@ exist yet.
   and saving connection settings invalidates the cached report.
 - Audio test rejects stale forms, cameras, unknown/unadopted selections and
   missing confirmation without encoding or opening a stream.
+- Audio test validates digital level and duration on the server and honors
+  their selected values, including silence and the maximum duration.
 - Encoded/decoded tone checks cover signal peak, frequency, fades and silence.
   TLS fixtures cover cookie/origin/destination, whole ADTS binary frames,
   bounded pacing, cancellation and refusal without audio replay.
@@ -261,6 +271,9 @@ real single-horn audio test before Talk integration.
 The owner requested a gentle test tone and selected runtime FFmpeg generation
 over a fixed embedded asset on 2026-12-04. This authorizes an explicit hardware
 test feature, not automatic sound or claims that full-volume playback is safe.
+On 2026-12-07 the owner reported not hearing the test and requested adjustable
+digital level from 0 to 100% and duration from 1 to 30 seconds to investigate.
+This does not establish that loudness is the cause or that full level is safe.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

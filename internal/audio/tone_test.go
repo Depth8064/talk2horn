@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"io"
 	"math"
 	"os/exec"
@@ -35,7 +36,7 @@ func TestFramesRejectsInvalidAudio(t *testing.T) {
 		{"stereo", func(b []byte) []byte { b[3] = 0x80; return b }},
 		{"multiple-blocks", func(b []byte) []byte { b[6] |= 1; return b }},
 		{"junk-prefix", func(b []byte) []byte { return append([]byte{0}, b...) }},
-		{"too-long", func(b []byte) []byte { return append(b, b...) }},
+		{"too-long", func(b []byte) []byte { return bytes.Repeat(b, 15) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := Frames(tc.mutate(bytes.Clone(valid))); err == nil {
@@ -51,10 +52,11 @@ func TestFFmpegToneLevelAndEnvelope(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	frames, err := Tone(ctx)
+	frames, err := Tone(ctx, ToneOptions{LevelPercent: 1, DurationSeconds: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
 		"-f", "aac", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "24000", "pipe:1")
 	cmd.Stdin = bytes.NewReader(bytes.Join(frames, nil))
@@ -95,5 +97,59 @@ func TestFFmpegToneLevelAndEnvelope(t *testing.T) {
 	}
 	if crossings < 130 || crossings > 134 {
 		t.Fatalf("unexpected tone frequency: %d positive zero crossings in 300 ms", crossings)
+	}
+}
+
+func TestToneAdjustments(t *testing.T) {
+	for _, options := range []ToneOptions{
+		{LevelPercent: -1, DurationSeconds: 1},
+		{LevelPercent: 101, DurationSeconds: 1},
+		{LevelPercent: 1, DurationSeconds: 0},
+		{LevelPercent: 1, DurationSeconds: 31},
+	} {
+		if _, err := Tone(context.Background(), options); err == nil {
+			t.Fatalf("invalid tone options accepted: %+v", options)
+		}
+	}
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("FFmpeg not installed")
+	}
+	for _, options := range []ToneOptions{
+		{LevelPercent: 0, DurationSeconds: 1},
+		{LevelPercent: 20, DurationSeconds: 2},
+		{LevelPercent: 100, DurationSeconds: 30},
+	} {
+		t.Run(fmt.Sprintf("%d-percent-%d-seconds", options.LevelPercent, options.DurationSeconds), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			frames, err := Tone(ctx, options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+				"-f", "aac", "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "24000", "pipe:1")
+			cmd.Stdin = bytes.NewReader(bytes.Join(frames, nil))
+			decoded, err := cmd.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			duration := float64(len(decoded)) / (2 * SampleRate)
+			if duration < float64(options.DurationSeconds)+1.2 || duration > float64(options.DurationSeconds)+1.5 {
+				t.Fatalf("incorrect decoded duration: %f", duration)
+			}
+			var peak float64
+			for i := 0; i+1 < len(decoded); i += 2 {
+				peak = math.Max(peak, math.Abs(float64(int16(binary.LittleEndian.Uint16(decoded[i:])))/32768))
+			}
+			if options.LevelPercent == 0 && peak > 0.0001 {
+				t.Fatalf("zero level produced non-silent audio: %f", peak)
+			}
+			if options.LevelPercent > 0 && peak < float64(options.LevelPercent)/100*0.8 {
+				t.Fatalf("decoded signal peak is too low: %f", peak)
+			}
+			if options.LevelPercent == 20 && peak > 0.25 {
+				t.Fatalf("decoded signal peak is too high: %f", peak)
+			}
+		})
 	}
 }

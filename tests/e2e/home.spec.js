@@ -247,8 +247,10 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <input type="hidden" name="csrf" value="${csrf}">
       <input type="hidden" name="connection_generation" value="${generation}">
       <input type="hidden" name="device_id" value="fixture-horn">
+      <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" value="1" required></label>
+      <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" value="1" required></label>
       <label><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound.</label>
-      <button type="submit">Play gentle test tone</button>
+      <button type="submit">Play test tone</button>
     </form>
     <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace">
       <input type="hidden" name="csrf" value="${csrf}">
@@ -268,6 +270,8 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     expect(form.get('connection_generation')).toBe(generation);
     expect(form.get('device_id')).toBe('fixture-horn');
     expect(form.get('confirm_audio')).toBe('yes');
+    expect(form.get('tone_level')).toBe('25');
+    expect(form.get('tone_duration')).toBe('12');
     requests++;
     await pending;
     await route.fulfill({ status: 502, contentType: 'text/html', body: fragment('Audio test failed. Fixture transport unavailable.') });
@@ -277,9 +281,11 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   }));
   await fillConnection(page);
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
-  const play = page.getByRole('button', { name: 'Play gentle test tone' });
+  const play = page.getByRole('button', { name: 'Play test tone' });
   await play.click();
   expect(requests).toBe(0);
+  await page.getByLabel('Tone level (% digital peak)').fill('25');
+  await page.getByLabel('Tone duration (seconds)').fill('12');
   await page.getByRole('checkbox', { name: 'I understand this will play sound.' }).check();
   await play.click();
   await expect(play).toBeDisabled();
