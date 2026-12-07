@@ -79,13 +79,14 @@ func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
 	}
 }
 
-func TestTalkbackWithheldPayloadCannotBlockShutdown(t *testing.T) {
+func TestTalkbackWithheldPayloadStopsStream(t *testing.T) {
 	release := make(chan struct{})
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/auth/login" {
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
 			return
 		}
+
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)
@@ -146,5 +147,54 @@ func TestTalkbackWithheldPayloadCannotBlockShutdown(t *testing.T) {
 	err = client.TestTone(ctx, "fixture", frames)
 	if err == nil || !strings.Contains(err.Error(), "unexpected audio-session message") || time.Since(start) > 4*time.Second {
 		t.Fatalf("withheld payload blocked or hid shutdown failure: %v", err)
+	}
+}
+
+func TestTalkbackWithheldPayloadCannotBlockShutdown(t *testing.T) {
+	headerSent := make(chan struct{})
+	release := make(chan struct{})
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		sum := sha1.Sum([]byte(r.Header.Get("Sec-WebSocket-Key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+		fmt.Fprintf(rw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n", base64.StdEncoding.EncodeToString(sum[:]))
+		if _, err := rw.Write([]byte{0x81, 0x7d}); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := rw.Flush(); err != nil {
+			t.Error(err)
+			return
+		}
+		close(headerSent)
+		<-release
+	}))
+	defer console.Close()
+	defer close(release)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(console.URL, "https"), &websocket.DialOptions{HTTPClient: console.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-headerSent:
+	case <-ctx.Done():
+		t.Fatal("fixture did not send the withheld-payload header")
+	}
+	done := make(chan error, 1)
+	go func() { done <- closeAudioSession(conn) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("close audio session: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("withheld payload blocked audio-session shutdown")
 	}
 }

@@ -103,7 +103,7 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte)
 	closing.Store(true)
 	// Terminate the transport without a close handshake: a peer may withhold
 	// message payload bytes while the library drains frames during Close.
-	closeErr := conn.CloseNow()
+	closeErr := closeAudioSession(conn)
 	<-readDone
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -117,6 +117,10 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte)
 		return errors.New("Protect audio session did not close")
 	}
 	return nil
+}
+
+func closeAudioSession(conn *websocket.Conn) error {
+	return conn.CloseNow()
 }
 
 func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context, []byte) error) (time.Time, error) {
