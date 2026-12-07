@@ -46,6 +46,13 @@ passed. The new fixture was initially inserted at the wrong scope and moved
 before the passing run. Physical horn behavior with transport-only close remains
 unverified; exact-head hosted CI and review are pending.
 
+CI rerun `47832781005` failed the withheld-payload regression on the macOS
+Intel runner because its 53-frame setup reached the sender's 250 ms scheduling
+drift bound before the fixture sent the header. The fixture now sends the
+withheld payload after two frames, isolating shutdown from sustained host timing.
+The focused transport race command passed locally after the adjustment;
+the macOS result requires fresh hosted verification.
+
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
 (not the declared CI Node 24), Hugo 0.169.0 and the previously verified
 FFmpeg 9.1 development executable on the process-local PATH:

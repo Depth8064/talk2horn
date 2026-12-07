@@ -98,7 +98,7 @@ func TestTalkbackWithheldPayloadCannotBlockShutdown(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		for i := 0; i < 53; i++ {
+		for i := 0; i < 2; i++ {
 			header := make([]byte, 2)
 			if _, err := io.ReadFull(rw, header); err != nil {
 				t.Error(err)
