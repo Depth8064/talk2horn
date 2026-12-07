@@ -1,5 +1,57 @@
 # Verification
 
+## Audio Authorization 404 Compatibility And Attempt Logs: 2026-12-07
+
+The operator reported an authorization HTTP 404 on the published token-minting
+change. The old message did not identify bootstrap versus token POST, so the
+specific failing endpoint is not established by that report. A missing token
+endpoint is suspected because discovery had worked, not proven.
+
+Added stage/status setup errors, correlated per-attempt logs and a visible,
+pre-stream session-token path only for token POST 404 after successful
+bootstrap. Other failed authorization responses do not fall back, and a failed
+stream is never replayed. Restored Stop results also retain the compatibility
+notice. Speaker settings, 24 kHz encoding, pacing and timeouts are unchanged.
+
+Executed on Windows amd64:
+
+- `go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+  'TestTalkbackToken|TestTalkbackMints|TestTalkbackHandshakeLifetime|TestTalkbackCloseDiagnostics|TestToneGuardsAndStop'`:
+  passed. Fixtures distinguish request stages/status, cover current/rotated/
+  expired cookies on token 404, reject bootstrap 404 and other token failures,
+  assert a single upgrade/no replay, and check log redaction, correlation,
+  cancellation and live/final/Stop notices.
+- `GOFLAGS='-p=1 -timeout=20m' make check`: failed in the existing real-time
+  `TestTalkbackFramesAndCancellation/complete` receiver-arrival burst assertion.
+  Earlier focused/isolated runs also hit its scheduling-drift bound. The full
+  run passed all other Go packages, including the web logging/Stop tests, and
+  completed vet. Pacing code, thresholds and these timing assertions were not
+  weakened to conceal the failures. The same fixture had intermittent Windows
+  timing failures during the previous slice.
+- `make test-js test-e2e check-assets check-contracts docs`: passed with Hugo
+  on PATH: 14 Node tests, 6 HTTP tests and 48 desktop/mobile browser tests,
+  including the compatibility notice in live progress on all four projects.
+- `go build ./...`: passed.
+- `make check-security`: passed; npm audit and govulncheck found no vulnerabilities.
+- `git diff --check`: passed.
+
+Hosted exact-head/native/container checks remain pending at this point. No
+live console request, horn playback or physical Stop behavior was verified.
+The new logs are intended to distinguish the next actual device failure rather
+than treating reference source or fixtures as a confirmed hardware fix.
+
+The single automatic review found cancellation after HTTP 200 response headers
+could lose its parent-context identity during bootstrap/token body reads.
+Restored parent-context normalization while retaining typed stage/status.
+Deterministic fixtures signal the first body read, rather than merely the server
+header flush, before canceling at each stage. The first header-only signal raced
+before the client had received headers and was corrected.
+`go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+'TestTalkbackCancellationAfterAuthorizationHeaders|TestTalkbackToken|TestTalkbackMints|TestTalkbackHandshakeLifetime|TestTalkbackCloseDiagnostics|TestToneGuardsAndStop'`
+passed after this fix. The first hosted run passed all native Go jobs, including
+Windows, and failed only the existing mobile MFA Cancel-button focus assertion.
+No automatic re-review was requested; final-head hosted evidence remains pending.
+
 ## Protect Audio Token And Read-Only Mode Diagnostics: 2026-12-07
 
 Inspected the authentication protocol in

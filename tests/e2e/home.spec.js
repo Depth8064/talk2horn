@@ -303,7 +303,10 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   await play.click();
   await expect(play).toBeDisabled();
   await expect(page.locator('[data-tone-phase]')).toHaveText('Audio session open; waiting before transmission.');
-  progress = { ...progress, phase: 'sending', frames_sent: 10 };
+  const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session token for this test.';
+  progress = { ...progress, notice: compatibilityNotice };
+  await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio session open; waiting before transmission. ${compatibilityNotice}`);
+  progress = { ...progress, notice: '', phase: 'sending', frames_sent: 10 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated leading silence.');
   progress = { ...progress, frames_sent: 60 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated tone portion.');
