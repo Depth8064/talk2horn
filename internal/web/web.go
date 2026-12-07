@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io/fs"
 	"log/slog"
@@ -731,6 +732,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	s.mu.Lock()
 	stopped := operation.stopped
+	framesSent := operation.framesSent
 	s.tone = nil
 	s.signedIn = client.Authenticated()
 	s.mfaRequired = client.MFARequired()
@@ -746,6 +748,10 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		data.ToneResult = "failed"
 		s.logger.Warn("horn audio test failed", "error", err)
 		data.Error = "Audio test failed. " + err.Error()
+		var closed *protect.TalkbackClosedError
+		if errors.As(err, &closed) {
+			data.Error += fmt.Sprintf(" Audio frames sent: %d.", framesSent)
+		}
 		status = http.StatusBadGateway
 	} else {
 		data.ToneResult = "completed"

@@ -57,6 +57,59 @@ func TestTalkbackUnexpectedMessageStopsPromptly(t *testing.T) {
 	}
 }
 
+func TestTalkbackCloseDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code int
+		want string
+	}{
+		{"permission", 4403, "WebSocket code 4403"},
+		{"normal", 1000, "WebSocket code 1000"},
+		{"empty close frame", int(websocket.StatusNoStatusRcvd), "without a WebSocket close code"},
+		{"abrupt", -1, "without a WebSocket close code"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+					return
+				}
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				if tc.code >= 0 {
+					if err := conn.Close(websocket.StatusCode(tc.code), "private-reason-must-not-escape"); err != nil {
+						t.Error(err)
+					}
+				}
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if err := client.SignIn(ctx, ""); err != nil {
+				t.Fatal(err)
+			}
+			frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+			frames := make([][]byte, 53)
+			for i := range frames {
+				frames[i] = frame
+			}
+			err = client.TestTone(ctx, "fixture", frames, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-reason-must-not-escape") {
+				t.Fatalf("unexpected close diagnostic: %v", err)
+			}
+		})
+	}
+}
+
 func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
