@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,29 @@ import (
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/coder/websocket"
 )
+
+func serveTalkbackAuth(t *testing.T, w http.ResponseWriter, r *http.Request) bool {
+	t.Helper()
+	switch r.URL.Path {
+	case "/proxy/protect/api/bootstrap":
+		if r.Method != http.MethodGet {
+			t.Error("bootstrap must use GET")
+		}
+		w.Header().Set("X-CSRF-Token", "audio-csrf")
+		fmt.Fprint(w, `{}`)
+		return true
+	case "/proxy/protect/api/auth/token":
+		if r.Method != http.MethodPost || r.Header.Get("X-CSRF-Token") != "audio-csrf" {
+			t.Error("token must use POST and refreshed CSRF")
+		}
+		if _, err := r.Cookie("TOKEN"); err != nil {
+			t.Error("token minting requires the REST session cookie")
+		}
+		fmt.Fprint(w, `{"token":"fixture-audio-token"}`)
+		return true
+	}
+	return false
+}
 
 func TestTalkbackFramesAndCancellation(t *testing.T) {
 	for _, mode := range []string{"complete", "cancel"} {
@@ -29,9 +53,13 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 					w.Header().Set("X-CSRF-Token", "rest-csrf")
 					return
 				}
+				if serveTalkbackAuth(t, w, r) {
+					return
+				}
 				cookie, err := r.Cookie("TOKEN")
-				if err != nil || cookie.Value != "fixture-token" || r.Header.Get("Origin") != console.URL ||
+				if err != nil || cookie.Value != "fixture-audio-token" || r.Header.Get("Origin") != console.URL ||
 					len(r.Cookies()) != 1 || r.Header.Get("X-CSRF-Token") != "" ||
+					r.Header.Get("X-Token") != "fixture-audio-token" || r.URL.Query().Get("token") != "fixture-audio-token" ||
 					r.URL.Path != "/proxy/protect/ws/talkback" || r.URL.Query().Get("speaker") != "horn & id" {
 					t.Error("wrong authenticated audio destination or headers")
 					http.Error(w, "refused", 403)
@@ -126,6 +154,9 @@ func TestTalkbackHandshakeLifetime(t *testing.T) {
 					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
 					return
 				}
+				if serveTalkbackAuth(t, w, r) {
+					return
+				}
 				if mode == "cancel" {
 					cancel()
 					<-r.Context().Done()
@@ -151,7 +182,7 @@ func TestTalkbackHandshakeLifetime(t *testing.T) {
 			if err := client.SignIn(ctx, ""); err != nil {
 				t.Fatal(err)
 			}
-			client.http.Timeout = 50 * time.Millisecond
+			client.http.Timeout = 3 * time.Second
 			frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
 			frames := make([][]byte, 53)
 			for i := range frames {
@@ -174,7 +205,7 @@ func TestTalkbackHandshakeLifetime(t *testing.T) {
 			if mode == "cancel" && time.Since(start) > 2*time.Second {
 				t.Fatal("cancellation did not interrupt the handshake promptly")
 			}
-			if client.http.Timeout != 50*time.Millisecond || client.http.Jar == nil {
+			if client.http.Timeout != 3*time.Second || client.http.Jar == nil {
 				t.Fatal("stream setup changed the REST client")
 			}
 		})
@@ -220,6 +251,9 @@ func TestTalkbackRefusalRequiresExplicitSignIn(t *testing.T) {
 			return
 		}
 
+		if serveTalkbackAuth(t, w, r) {
+			return
+		}
 		upgrades++
 		http.Error(w, "private-response-must-not-escape", 403)
 	}))
@@ -240,5 +274,157 @@ func TestTalkbackRefusalRequiresExplicitSignIn(t *testing.T) {
 	err = client.TestTone(context.Background(), "fixture", frames, nil)
 	if err == nil || strings.Contains(err.Error(), "private-response") || upgrades != 1 || client.Authenticated() {
 		t.Fatal("refused session leaked its body, replayed audio, or retained authentication")
+	}
+}
+
+func TestTalkbackTokenFailuresDoNotDialOrFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stage  string
+		status int
+		body   string
+		expire bool
+	}{
+		{"bootstrap refused", "bootstrap", 403, "private-response", true},
+		{"token expired", "token", 401, "private-response", true},
+		{"token forbidden", "token", 403, "private-response", true},
+		{"unsupported", "token", 404, "private-response", false},
+		{"server failure", "token", 500, "private-response", false},
+		{"redirect", "token", 307, "private-response", false},
+		{"malformed", "token", 200, `{"token":`, false},
+		{"empty", "token", 200, `{"token":""}`, false},
+		{"missing", "token", 200, `{}`, false},
+		{"null", "token", 200, `null`, false},
+		{"invalid cookie", "token", 200, `{"token":"private-response;\r\nbad"}`, false},
+		{"oversized", "token", 200, strings.Repeat("private-response", 1200), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				if r.URL.Path == "/api/auth/login" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-login-cookie", Path: "/"})
+					return
+				}
+				if tc.stage == "bootstrap" || r.URL.Path == "/proxy/protect/api/auth/token" {
+					w.Header().Set("Location", "/must-not-follow")
+					w.WriteHeader(tc.status)
+					fmt.Fprint(w, tc.body)
+					return
+				}
+				if serveTalkbackAuth(t, w, r) {
+					return
+				}
+				t.Error("authorization failure caused an unexpected request")
+				http.NotFound(w, r)
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.SignIn(context.Background(), ""); err != nil {
+				t.Fatal(err)
+			}
+			frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+			frames := make([][]byte, 53)
+			for i := range frames {
+				frames[i] = frame
+			}
+			err = client.TestTone(context.Background(), "fixture", frames, nil)
+			wantRequests := 3
+			if tc.stage == "bootstrap" {
+				wantRequests = 2
+			}
+			if err == nil || strings.Contains(err.Error(), "private-") || strings.Contains(err.Error(), console.URL) ||
+				len(paths) != wantRequests || client.Authenticated() == tc.expire {
+				t.Fatalf("unsafe authorization result: err=%v paths=%v", err, paths)
+			}
+		})
+	}
+}
+
+func TestTalkbackTokenCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	requests := 0
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		if r.URL.Path == "/api/auth/login" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+			return
+		}
+		if r.URL.Path == "/proxy/protect/api/auth/token" {
+			cancel()
+			<-r.Context().Done()
+			return
+		}
+		serveTalkbackAuth(t, w, r)
+	}))
+	defer console.Close()
+	client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SignIn(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+	frames := make([][]byte, 53)
+	for i := range frames {
+		frames[i] = frame
+	}
+	start := time.Now()
+	err = client.TestTone(ctx, "fixture", frames, nil)
+	if !errors.Is(err, context.Canceled) || requests != 3 || time.Since(start) > time.Second {
+		t.Fatalf("token cancellation did not stop setup promptly: %v", err)
+	}
+}
+
+func TestTalkbackMintsFreshTokenForExplicitRetry(t *testing.T) {
+	minted, upgrades := 0, 0
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "login-cookie", Path: "/"})
+		case "/proxy/protect/api/auth/token":
+			minted++
+			fmt.Fprintf(w, `{"token":"fresh+token/%d=&"}`, minted)
+		case "/proxy/protect/ws/talkback":
+			upgrades++
+			want := fmt.Sprintf("fresh+token/%d=&", upgrades)
+			cookie, err := r.Cookie("TOKEN")
+			if err != nil || cookie.Value != want || r.Header.Get("X-Token") != want || r.URL.Query().Get("token") != want {
+				t.Error("talkback did not use the freshly minted token consistently")
+			}
+			http.Error(w, "private-response", http.StatusServiceUnavailable)
+		default:
+			if !serveTalkbackAuth(t, w, r) {
+				t.Error("unexpected request")
+			}
+		}
+	}))
+	defer console.Close()
+	client, err := NewClient(config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SignIn(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
+	frames := make([][]byte, 53)
+	for i := range frames {
+		frames[i] = frame
+	}
+	for attempt := 1; attempt <= 2; attempt++ {
+		err := client.TestTone(context.Background(), "fixture", frames, nil)
+		if err == nil || strings.Contains(err.Error(), "token/") || strings.Contains(err.Error(), "private-") ||
+			minted != attempt || upgrades != attempt {
+			t.Fatalf("unexpected explicit retry result: %v, minted=%d upgrades=%d", err, minted, upgrades)
+		}
 	}
 }

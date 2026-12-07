@@ -72,6 +72,7 @@ type diagnosticDevice struct {
 	ModelKey        string `json:"model_key"`
 	NameProvided    bool   `json:"name_provided"`
 	FirmwareVersion string `json:"firmware_version"`
+	SpeakerMode     string `json:"speaker_mode"`
 	State           string `json:"state"`
 	HasSpeaker      *bool  `json:"has_speaker"`
 	IsAdopted       *bool  `json:"is_adopted"`
@@ -621,7 +622,8 @@ func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session aut
 		report.Devices = append(report.Devices, diagnosticDevice{
 			Collection: device.Resource, Type: device.Type, ModelKey: device.ModelKey,
 			NameProvided: device.ReportedName() != "", FirmwareVersion: device.FirmwareVersion,
-			State: device.State, HasSpeaker: device.HasSpeaker, IsAdopted: device.IsAdopted, IsConnected: device.IsConnected,
+			SpeakerMode: device.SpeakerState.Mode,
+			State:       device.State, HasSpeaker: device.HasSpeaker, IsAdopted: device.IsAdopted, IsConnected: device.IsConnected,
 		})
 	}
 	s.mu.Unlock()

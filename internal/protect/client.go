@@ -34,6 +34,9 @@ type Device struct {
 	FeatureFlags    struct {
 		HasSpeaker *bool `json:"hasSpeaker"`
 	} `json:"featureFlags"`
+	SpeakerState struct {
+		Mode string `json:"mode"`
+	} `json:"speakerState"`
 	Resource string `json:"-"`
 }
 

@@ -133,14 +133,23 @@ adopted device from the cached speakers collection whose reported type is
 AI Horn Speaker and whose speaker flag is not explicitly false. Unknown adoption
 is insufficient for playback; inventory visibility is a separate policy.
 Never play automatically during discovery, on GET, after authentication refresh
-or in response to a failed test. No camera playback or alarm/volume-setting writes.
+or in response to a failed test. No camera playback or alarm/volume/mode-setting writes.
+Expose the cached reported speaker mode in device diagnostics and sanitized
+exports; missing mode is unknown, not inferred. It is not a live transmission
+indicator and does not change playback eligibility.
 
 Generate the adjustable tone with a separately packaged FFmpeg process, using only
 server-owned arguments. Native installs require FFmpeg on PATH. Encode and
 validate before opening the private Protect talkback WebSocket. Bound process
-time/output, session time and writes. The WebSocket handshake explicitly sends
-only the current TOKEN cookie and console Origin, without the REST CSRF header
-or unrelated cookies. Use a separate HTTP client with the existing TLS and
+time/output, session time and writes. For each explicitly requested test, use the
+signed-in REST session to GET Protect bootstrap for current CSRF, then POST
+`/proxy/protect/api/auth/token`. Require a nonempty, bounded, cookie-safe token;
+send it in the WebSocket `token` query, `X-Token` header and TOKEN cookie, with
+console Origin, without REST CSRF or unrelated cookies. Authorization failures,
+unsupported endpoints and malformed responses fail visibly before dialing;
+do not silently fall back to the login cookie. A 401/403 requires explicit
+sign-in and a new confirmed test. Never expose token-bearing URLs.
+Use a separate HTTP client with the existing TLS and
 no-redirect policy, without the REST client's whole-request timeout or cookie
 jar. Missing session cookies require explicit sign-in before dialing.
 Send one complete AAC-LC ADTS frame per
@@ -194,6 +203,13 @@ exist yet.
 
 ## Acceptance Cases
 
+- An explicit audio test obtains fresh Protect authorization before dialing,
+  uses the returned token consistently in the WebSocket query/header/cookie,
+  and never follows authorization redirects or exposes token-bearing errors.
+- Refused, unsupported or malformed token responses stop without dialing,
+  falling back to the login cookie or replaying audio; Stop cancels preflight.
+- Cached diagnostics include the reported speaker mode (unknown when absent)
+  without writing speaker settings or inferring that the horn is transmitting.
 - Fresh startup without a bootstrap secret fails clearly.
 - The bootstrap login cannot read or change Protect settings before replacement.
 - Restart with the old environment value does not reset a changed password.
@@ -304,6 +320,15 @@ The handshake uses explicit TOKEN/Origin and a separate streaming HTTP client
 with a 15-second dial bound. This is compatibility alignment, not a confirmed
 diagnosis of the zero-frame closure on Protect 7.3.74. Existing no-replay,
 non-burst pacing and transport-only shutdown safeguards remain in place.
+
+Later on 2026-12-07 the owner requested closing gaps found in VoIP to Horns.
+After clarification, the owner chose fresh Protect-token authentication and
+read-only cached speaker-mode diagnostics, with no mode changes. The owner
+explicitly retained 24 kHz pending evidence supporting a format change.
+Token acquisition/query/header behavior follows protocol observations in that
+reference, not copied implementation; hardware compatibility is unverified.
+This supersedes the earlier login-cookie-only handshake, not the no-replay,
+TLS/redirect, pacing or shutdown safeguards.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

@@ -3,8 +3,10 @@ package protect
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sync/atomic"
@@ -51,23 +53,35 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 		c.mu.Unlock()
 		return errors.New("sign in to Protect before starting an audio test")
 	}
-	endpoint := *c.base
-	endpoint.Scheme, endpoint.Path = "wss", "/proxy/protect/ws/talkback"
-	endpoint.RawQuery = url.Values{"speaker": {deviceID}}.Encode()
-	headers := http.Header{"Origin": {c.base.String()}}
+	hasSession := false
 	for _, cookie := range c.http.Jar.Cookies(c.base) {
 		if cookie.Name == "TOKEN" && cookie.Value != "" {
-			headers.Set("Cookie", cookie.String())
+			hasSession = true
 			break
 		}
 	}
-	if headers.Get("Cookie") == "" {
+	if !hasSession {
 		c.loggedIn = false
 		c.mu.Unlock()
 		return errors.New("Protect session cookie is unavailable; sign in again before testing audio")
 	}
-	// Keep the console's TLS and redirect policy, but send only TOKEN and let
-	// the operation contexts bound the handshake and stream, not REST timeouts.
+	token, err := c.talkbackToken(ctx)
+	if err != nil {
+		c.mu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	endpoint := *c.base
+	endpoint.Scheme, endpoint.Path = "wss", "/proxy/protect/ws/talkback"
+	endpoint.RawQuery = url.Values{"speaker": {deviceID}, "token": {token}}.Encode()
+	headers := http.Header{
+		"Origin":  {c.base.String()},
+		"Cookie":  {(&http.Cookie{Name: "TOKEN", Value: token}).String()},
+		"X-Token": {token},
+	}
+	// Keep TLS and redirect policy without REST cookies, CSRF or whole-request timeout.
 	streamClient := *c.http
 	streamClient.Timeout = 0
 	streamClient.Jar = nil
@@ -163,6 +177,54 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 		return errors.New("Protect audio session did not close")
 	}
 	return nil
+}
+
+// Caller holds c.mu. Mint per explicit attempt; never replay a failed stream.
+func (c *Client) talkbackToken(ctx context.Context) (string, error) {
+	for _, step := range []struct {
+		method string
+		path   string
+		limit  int64
+	}{
+		{http.MethodGet, "/proxy/protect/api/bootstrap", 4 << 20},
+		{http.MethodPost, "/proxy/protect/api/auth/token", 16 << 10},
+	} {
+		response, err := c.request(ctx, step.method, step.path, nil)
+		if err != nil {
+			return "", fmt.Errorf("Protect audio authorization: %w", err)
+		}
+		if response.StatusCode != http.StatusOK {
+			response.Body.Close()
+			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+				c.loggedIn = false
+				return "", errors.New("Protect refused audio authorization; sign in again and retry explicitly")
+			}
+			return "", fmt.Errorf("Protect audio authorization returned HTTP %d; check permissions and firmware compatibility", response.StatusCode)
+		}
+		limited := io.LimitReader(response.Body, step.limit+1)
+		if step.method == http.MethodGet {
+			n, err := io.Copy(io.Discard, limited)
+			response.Body.Close()
+			if err != nil || n > step.limit {
+				return "", errors.New("unable to read bounded Protect audio authorization bootstrap")
+			}
+			continue
+		}
+		body, err := io.ReadAll(limited)
+		response.Body.Close()
+		if err != nil || int64(len(body)) > step.limit {
+			return "", errors.New("unable to read bounded Protect audio token response")
+		}
+		var data struct {
+			Token string `json:"token"`
+		}
+		if json.Unmarshal(body, &data) != nil || data.Token == "" || len(data.Token) > 8192 ||
+			(&http.Cookie{Name: "TOKEN", Value: data.Token}).Valid() != nil {
+			return "", errors.New("Protect returned an invalid audio token")
+		}
+		return data.Token, nil
+	}
+	return "", errors.New("Protect audio authorization did not return a token")
 }
 
 func closeAudioSession(conn *websocket.Conn) error {

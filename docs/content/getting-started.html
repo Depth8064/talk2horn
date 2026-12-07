@@ -74,7 +74,9 @@ and apply the filter to inspect the full cached inventory without contacting
 the console again. The displayed counts distinguish hidden devices from an
 empty console response.</p>
 <p>Expand <strong>Device diagnostics</strong> for the collection, model key,
-reported type, firmware, adoption/connection flags and state. Missing fields are
+reported type, firmware, adoption/connection flags, state and reported speaker
+mode. Speaker mode is cached at discovery, not a live transmission indicator;
+the application does not change it. Missing fields are
 shown as Unknown, not inferred from other metadata. This is a safe selection of
 known fields, not a raw console response. Do not share passwords, cookies, keys,
 or full bootstrap documents while troubleshooting.</p>
@@ -123,8 +125,14 @@ on PATH with the AAC encoder and audio filters. Run
 <code>go run ./cmd/server -check-audio</code> to check local encoding without
 contacting Protect or emitting sound. The private WebSocket path is
 firmware-dependent; failures are surfaced rather than retried automatically.
-Talkback sends the signed-in session's TOKEN cookie and console Origin, without
-REST CSRF headers or unrelated cookies. Its handshake can take up to 15 seconds,
+Each explicit test uses the signed-in session to refresh Protect CSRF and request
+a separate Protect token. Talkback sends that token in its query, X-Token header
+and TOKEN cookie, with console Origin but without REST CSRF or unrelated cookies.
+Token acquisition failures stop before opening the horn; there is no silent
+login-cookie fallback. A 401/403 requires signing in again and explicitly
+restarting the test. Tokens and token-bearing URLs are not shown in errors.
+Audio remains 24 kHz mono AAC-LC; tests do not change speaker mode.
+Its WebSocket handshake can take up to 15 seconds,
 within the overall 50-second test limit; Stop also cancels a pending connection.
 SIP and live paging remain unimplemented.</p>
 <h2>Configuration</h2>

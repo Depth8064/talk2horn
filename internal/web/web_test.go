@@ -247,7 +247,7 @@ func TestDiscoveryUI(t *testing.T) {
 				io.WriteString(w, `{"speakers":[{"id":"unadopted-unknown","isAdopted":false},{"id":"unadopted-speaker","isAdopted":false,"featureFlags":{"hasSpeaker":true}},{"id":"adopted-offline","isAdopted":true,"state":"DISCONNECTED","isConnected":false},{"id":"unknown-adoption","featureFlags":{"hasSpeaker":true}}]}`)
 				return
 			}
-			io.WriteString(w, `{"nvr":{"marketName":"UNVR-Pro","version":"7.4.114","firmwareVersion":"4.4.0","name":"private-console-name","host":"private-console-address","accessKey":"private-console-key"},"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":true,"isConnected":true,"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","name":"private-camera-name","mac":"private-camera-mac","host":"private-camera-address","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
+			io.WriteString(w, `{"nvr":{"marketName":"UNVR-Pro","version":"7.4.114","firmwareVersion":"4.4.0","name":"private-console-name","host":"private-console-address","accessKey":"private-console-key"},"speakers":[{"id":"horn-id","name":"<img src=x onerror=alert(1)>","type":"AI Horn Speaker","modelKey":"speaker","firmwareVersion":"1.2.3","isAdopted":true,"isConnected":true,"speakerState":{"mode":"listen","privateKey":"private-mode-secret"},"accessKey":"private-diagnostic-secret"}],"cameras":[{"id":"camera-no","name":"private-camera-name","mac":"private-camera-mac","host":"private-camera-address","featureFlags":{"hasSpeaker":false}},{"id":"camera-yes","featureFlags":{"hasSpeaker":true}}],"chimes":[{"id":"unknown-chime"}]}`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -281,6 +281,8 @@ func TestDiscoveryUI(t *testing.T) {
 		!strings.Contains(got.Body.String(), "unknown-chime") || !strings.Contains(got.Body.String(), "1.2.3") ||
 		!strings.Contains(got.Body.String(), "<dd>speaker</dd>") || !strings.Contains(got.Body.String(), "<dt>Adopted</dt><dd>Yes</dd>") ||
 		!strings.Contains(got.Body.String(), "<dt>Connected flag</dt><dd>Yes</dd>") ||
+		!strings.Contains(got.Body.String(), "<dt>Reported speaker mode</dt><dd>listen</dd>") ||
+		!strings.Contains(got.Body.String(), "<dt>Reported speaker mode</dt><dd>Unknown</dd>") ||
 		strings.Contains(got.Body.String(), "private-session") || strings.Contains(got.Body.String(), "private-diagnostic-secret") {
 		t.Fatalf("bad inventory: %d %s", got.Code, got.Body.String())
 	}
@@ -307,8 +309,10 @@ func TestDiscoveryUI(t *testing.T) {
 		t.Fatal("diagnostics omitted filtered devices or fetched new inventory")
 	}
 	flags := map[any]int{}
+	modes := map[any]int{}
 	for _, device := range report.Devices {
 		flags[device["has_speaker"]]++
+		modes[device["speaker_mode"]]++
 		for _, key := range []string{"id", "name", "mac", "host", "accessKey", "featureFlags"} {
 			if _, ok := device[key]; ok {
 				t.Fatalf("diagnostics included unapproved field %s", key)
@@ -317,6 +321,9 @@ func TestDiscoveryUI(t *testing.T) {
 	}
 	if flags[nil] != 2 || flags[false] != 1 || flags[true] != 1 {
 		t.Fatal("diagnostics lost unknown/false/true speaker distinctions")
+	}
+	if modes["listen"] != 1 || modes[""] != 3 {
+		t.Fatal("diagnostics did not preserve reported and unavailable speaker modes")
 	}
 	for _, private := range []string{"horn-id", "camera-no", "camera-yes", "unknown-chime", "private-", "test-protect-secret", "pager", "<img"} {
 		if strings.Contains(diagnostics.Body.String(), private) {

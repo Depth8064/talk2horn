@@ -24,6 +24,9 @@ func TestTalkbackUnexpectedMessageStopsPromptly(t *testing.T) {
 			return
 		}
 
+		if serveTalkbackAuth(t, w, r) {
+			return
+		}
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			t.Error(err)
@@ -72,6 +75,9 @@ func TestTalkbackCloseDiagnostics(t *testing.T) {
 			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/auth/login" {
 					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+					return
+				}
+				if serveTalkbackAuth(t, w, r) {
 					return
 				}
 				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -164,6 +170,9 @@ func TestTalkbackWithheldPayloadStopsStream(t *testing.T) {
 			return
 		}
 
+		if serveTalkbackAuth(t, w, r) {
+			return
+		}
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			t.Error(err)
