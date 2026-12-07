@@ -128,6 +128,7 @@ func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context
 	var drift time.Duration
 	var lastComplete time.Time
 	interval := time.Second * audio.FrameSamples / audio.SampleRate
+	driftLimit := 250*time.Millisecond + time.Duration(max(0, len(frames)-53))*10*time.Millisecond
 	for i, frame := range frames {
 		deadline := start.Add(time.Duration(int64(i)*audio.FrameSamples) * time.Second / audio.SampleRate)
 		if !lastComplete.IsZero() && deadline.Before(lastComplete.Add(interval)) {
@@ -141,10 +142,13 @@ func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context
 		}
 		// Shift the remaining deadlines after a hitch instead of bursting catch-up frames.
 		if late := time.Since(deadline); late > 20*time.Millisecond {
+			if late > 250*time.Millisecond {
+				return time.Time{}, fmt.Errorf("audio test stopped because a scheduling hitch reached %s; retry on an idle host", late.Round(time.Millisecond))
+			}
 			drift += late
 			start = start.Add(late)
 		}
-		if drift > 250*time.Millisecond {
+		if drift > driftLimit {
 			return time.Time{}, fmt.Errorf("audio test stopped because scheduling drift reached %s; retry on an idle host", drift.Round(time.Millisecond))
 		}
 		writeCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)

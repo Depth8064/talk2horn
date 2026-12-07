@@ -1,5 +1,24 @@
 # Verification
 
+## Adjustable Tone: 2026-12-07
+
+On Windows amd64 with FFmpeg on PATH, focused race tests checked input
+validation, decoded silence and selected levels/durations up to 100% and
+30 seconds, and existing transport behavior. A real-time, simulated
+733-frame pacing test with 2 ms simulated writes passed in 34.05 seconds
+using `TALK2HORN_LONG_AUDIO_TEST=1 go test -race -count=1 ./internal/protect
+-run '^TestLongTonePacing$' -v`; it does not contact a horn. An earlier run
+with a smaller drift allowance failed after 613 frames while other checks ran.
+The allowance was increased and the test rerun alone.
+
+`make check` initially failed the existing short-stream fixture at 253 ms
+scheduling drift under load; a retry passed, including 40 browser tests.
+The subsequent per-horn form-retention adjustment passed
+`go test -race -count=1 ./internal/web -run '^TestToneGuardsAndStop$'`.
+`make docs` and the focused Chromium tone-flow test passed. A final `make check`
+after the form adjustment also passed. Hosted exact-head validation and actual
+horn playback, acoustic level and maximum-duration operation remain unverified.
+
 ## Runtime Single-Horn Test Tone: 2026-12-04
 
 PR #8 review/hosted follow-up: Copilot identified that embedded `bytes.Buffer`

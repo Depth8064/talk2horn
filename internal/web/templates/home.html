@@ -86,14 +86,16 @@
       <dl><dt>Device ID</dt><dd><code>{{.ID}}</code></dd><dt>Model</dt><dd>{{if .Type}}{{.Type}}{{else if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>MAC</dt><dd>{{if .MAC}}{{.MAC}}{{else}}Unknown{{end}}</dd><dt>Address</dt><dd>{{if .Host}}{{.Host}}{{else}}Unknown{{end}}</dd><dt>Speaker flag</dt><dd>{{.SpeakerStatus}}</dd></dl>
       <details class="device-diagnostics"><summary>Device diagnostics</summary><dl><dt>Collection</dt><dd>{{.Resource}}</dd><dt>Model key</dt><dd>{{if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>Reported type</dt><dd>{{if .Type}}{{.Type}}{{else}}Unknown{{end}}</dd><dt>Firmware</dt><dd>{{if .FirmwareVersion}}{{.FirmwareVersion}}{{else}}Unknown{{end}}</dd><dt>Adopted</dt><dd>{{.AdoptionStatus}}</dd><dt>Connected flag</dt><dd>{{.ConnectionStatus}}</dd><dt>Reported state</dt><dd>{{if .State}}{{.State}}{{else}}Unknown{{end}}</dd></dl></details>
       {{if .CanTestTone}}
-      <p class="muted">Audio test: one second of gently faded 440 Hz tone at about 1% peak signal level, with leading silence. Physical loudness depends on the horn. Lower its volume in Protect and check the area first. This does not change saved volume or alarms.</p>
+      <p class="muted">Audio test: faded 440 Hz tone with leading silence. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
       <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
         <input type="hidden" name="device_id" value="{{.ID}}">
         {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
+        <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
+        <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneDuration}}{{else}}1{{end}}" required></label>
         <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
-        <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play gentle test tone</button>
+        <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
       <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace" hx-swap="innerHTML">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">

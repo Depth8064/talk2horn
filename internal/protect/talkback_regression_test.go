@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,29 @@ func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
 	}
 	if gap := started[1].Sub(finished[0]); gap < 40*time.Millisecond {
 		t.Fatalf("slow write caused a catch-up burst: %s", gap)
+	}
+}
+
+func TestLongTonePacing(t *testing.T) {
+	if os.Getenv("TALK2HORN_LONG_AUDIO_TEST") != "1" {
+		t.Skip("set TALK2HORN_LONG_AUDIO_TEST=1 for the real-time 30-second pacing test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	frames := make([][]byte, 733)
+	count := 0
+	var last time.Time
+	_, err := sendFrames(ctx, frames, func(ctx context.Context, _ []byte) error {
+		now := time.Now()
+		if !last.IsZero() && now.Sub(last) < 40*time.Millisecond {
+			t.Error("long stream sent a catch-up burst")
+		}
+		last = now
+		count++
+		return waitUntil(ctx, now.Add(2*time.Millisecond))
+	})
+	if err != nil || count != len(frames) {
+		t.Fatalf("long stream stopped after %d frames: %v", count, err)
 	}
 }
 

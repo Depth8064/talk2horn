@@ -49,6 +49,9 @@ type pageData struct {
 	HiddenDevices        int
 	ConsoleInfo          protect.ConsoleInfo
 	AudioTesting         bool
+	ToneDeviceID         string
+	ToneLevel            int
+	ToneDuration         int
 }
 
 type diagnosticsReport struct {
@@ -93,7 +96,7 @@ type server struct {
 	signedIn             bool
 	consoleInfo          protect.ConsoleInfo
 	tone                 *toneSession
-	encodeTone           func(context.Context) ([][]byte, error)
+	encodeTone           func(context.Context, audio.ToneOptions) ([][]byte, error)
 }
 
 type toneSession struct {
@@ -380,7 +383,7 @@ func (s *server) data(session auth.Session) pageData {
 	data := pageData{View: "home", CSRF: session.CSRF, Protect: settings, HasPassword: hasPassword,
 		SavedHost: settings.Host, Devices: append([]protect.Device(nil), s.devices...), Discovered: s.discovered,
 		MFARequired: s.mfaRequired, ConnectionGeneration: s.connectionGeneration, SignedIn: s.signedIn,
-		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil}
+		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil, ToneLevel: 1, ToneDuration: 1}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -618,6 +621,15 @@ func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session aut
 }
 
 func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	level, levelErr := strconv.Atoi(r.PostForm.Get("tone_level"))
+	duration, durationErr := strconv.Atoi(r.PostForm.Get("tone_duration"))
+	options := audio.ToneOptions{LevelPercent: level, DurationSeconds: duration}
+	if levelErr != nil || durationErr != nil || options.Validate() != nil {
+		data := s.data(session)
+		data.Error = "Enter a whole-number tone level from 0 to 100 percent and duration from 1 to 30 seconds."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
 	select {
 	case s.discoverySlots <- struct{}{}:
 		defer func() { <-s.discoverySlots }()
@@ -627,7 +639,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		s.render(w, r, data, http.StatusUnprocessableEntity)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 	defer cancel()
 	s.mu.Lock()
 	var err error
@@ -660,8 +672,8 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		s.render(w, r, data, http.StatusUnprocessableEntity)
 		return
 	}
-	encodeCtx, encodeCancel := context.WithTimeout(ctx, 3*time.Second)
-	frames, err := s.encodeTone(encodeCtx)
+	encodeCtx, encodeCancel := context.WithTimeout(ctx, 5*time.Second)
+	frames, err := s.encodeTone(encodeCtx, options)
 	encodeCancel()
 	if err == nil {
 		err = client.TestTone(ctx, deviceID, frames)
@@ -674,6 +686,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	close(operation.done)
 	s.mu.Unlock()
 	data := s.data(session)
+	data.ToneDeviceID, data.ToneLevel, data.ToneDuration = deviceID, options.LevelPercent, options.DurationSeconds
 	status := http.StatusOK
 	if stopped && errors.Is(err, context.Canceled) {
 		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."

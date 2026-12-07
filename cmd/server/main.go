@@ -36,7 +36,7 @@ func main() {
 	if *checkAudio {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		frames, err := audio.Tone(ctx)
+		frames, err := audio.Tone(ctx, audio.ToneOptions{LevelPercent: 1, DurationSeconds: 1})
 		if err != nil {
 			slog.Error("audio encoder check failed", "error", err)
 			os.Exit(1)
@@ -73,7 +73,7 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      55 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
