@@ -25,6 +25,17 @@ or statically linked C components vulnerability-free. Hosted validation of the
 revised image and native archive configuration is pending; local Docker remains
 unavailable.
 
+Hosted CI `47826539993` passed on the minimal static FFmpeg image, including its
+build-time encoder probe, restricted-container encoder/liveness smoke, image
+scan and native platform matrix. Copilot's next review found `CloseRead` can
+deadlock on an unexpected peer message and a slow successful write can induce a
+catch-up burst. The session now uses a context-bound reader and explicitly
+spreads frames after the previous write completes. `go test -race -count=1
+./internal/protect -run 'TestTalkback|TestSlowWrite'` passed with added unexpected
+message and 80 ms slow-write regressions; an initial misplaced test block failed
+formatting and was moved to a separate test file before the passing run.
+Exact-head hosted CI after this correction remains pending.
+
 Executed locally on native Windows amd64 with Go 1.27.4/GCC, Node 26.7.0
 (not the declared CI Node 24), Hugo 0.169.0 and the previously verified
 FFmpeg 9.1 development executable on the process-local PATH:

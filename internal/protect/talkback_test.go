@@ -120,6 +120,7 @@ func TestTalkbackRefusalRequiresExplicitSignIn(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
 			return
 		}
+
 		upgrades++
 		http.Error(w, "private-response-must-not-escape", 403)
 	}))
