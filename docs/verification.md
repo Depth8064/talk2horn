@@ -1,5 +1,41 @@
 # Verification
 
+## Read-Only Audio-Format Diagnostics: 2026-12-08
+
+The operator's post-pre-roll hardware test sent two frames and then received an
+empty close frame about 65 ms after opening. Immediate transmission worked, but
+did not resolve playback. Actual descriptor format and native stream startup
+remain unknown; this is not evidence that a codec or buffering change is needed.
+
+Added an owner-selected explicit no-sound descriptor check using the existing
+Protect REST session. It reports HTTP status and bounded allowlisted fields,
+without opening a stream, encoding audio, refreshing sign-in or changing settings.
+Missing fields remain not reported. Failed responses never supply fallback
+metadata; 401/403 requires explicit sign-in. Results are transient, generation
+guarded and excluded from cached inventory exports.
+
+Executed on Windows amd64:
+
+- `go test -race -p 1 -count=1 ./internal/protect ./internal/web -run
+  'TestReadTalkbackDescriptor|TestAudioDescriptor|TestBootstrapAndRestart'`:
+  passed, including exact size limits, partial format, status/error redaction,
+  session reuse/no replay, cancellation after headers, CSRF, eligible selection,
+  operation exclusion and replaced-client result suppression.
+- `npm run test:e2e -- --grep 'audio-format diagnostic'`: passed in Chromium,
+  Firefox, WebKit and mobile Chromium; explicit keyboard action, pending button,
+  visible failed response and retry, without audio requests.
+- `GOFLAGS='-p=1 -timeout=20m' make check`: passed with FFmpeg on PATH: vet,
+  race-enabled Go tests, formatting/build, 14 Node tests, 6 HTTP tests,
+  52 desktop/mobile browser tests, assets and contract structure checks.
+- `make docs`: passed with Hugo on PATH.
+- `git diff --check`: passed.
+
+Workflow/security/container commands were not rerun; their configuration and
+dependencies are unchanged. Hosted validation remains pending at this point.
+No live descriptor GET, Protect 7.3.74 endpoint support, horn playback or
+physical Stop was verified. Browser tests use local fixtures, not the operator's
+signed-in browser; no further Computer Use was performed.
+
 ## Immediate Audio Pre-Roll: 2026-12-07
 
 The operator's published-image logs confirm token POST 404, successful WebSocket

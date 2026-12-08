@@ -209,6 +209,37 @@ not the device's acoustic output.
 The HTTP response write timeout is 55 seconds to accommodate the bounded test.
 Warn the operator to lower Protect volume and check the area before confirming.
 
+### WEB-008: Explicit Read-Only Audio-Format Diagnostics
+
+Offer a separate, clearly labeled no-sound audio-format check on eligible
+adopted AI Horn Speaker cards. Require application authentication, CSRF,
+current connection generation, cached eligible inventory and an existing
+Protect sign-in. Use the signed-in REST client to GET
+`/proxy/protect/api/talkback/speaker/<id>` on the configured console.
+Never open a WebSocket, encode/play audio, mint an audio token, change device
+settings or start/replay a diagnostic automatically during discovery or playback.
+Share the nonqueued Protect-operation reservation; reject concurrent tests or
+diagnostics, and discard results from replaced clients/connections.
+
+Show the upstream HTTP status when received, and only validated codec,
+sample rate, channel count, input transport, UDP port and sample depth.
+Missing fields are explicitly not reported; failed/malformed responses
+never become an assumed format. Report 404 as endpoint/device unavailability,
+not proof of a codec or firmware requirement. A 401/403 invalidates the Protect
+sign-in and requires explicit operator sign-in; do not refresh/retry implicitly.
+Preserve TLS/no-redirect policy and cancellation. Never expose remote bodies,
+tokens, cookies or token-bearing URLs in results or logs.
+
+Render escaped results on the selected card in full pages and htmx fragments,
+with visible errors and a usable no-JavaScript form. Keep this transient result
+separate from cached discovery exports. Explain that it reports the NVR-facing
+descriptor, not physical playback or necessarily the horn's native codec;
+the audio-test encoder and device settings are unchanged.
+
+Implementation defaults proposed for review: 12-second request context, the
+existing REST client's 10-second timeout, a 16 KiB response bound, short ASCII
+format labels, positive reported sample rate/channel count and valid port/depth.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -218,6 +249,17 @@ exist yet.
 
 ## Acceptance Cases
 
+- Audio-format diagnostics require authentication, CSRF and a current eligible
+  selection; GET, stale/forged selections and overlapping operations do not
+  contact Protect. A replaced client cannot publish its result or sign-in state.
+- An explicit diagnostic makes one authenticated descriptor GET without login
+  refresh, token minting, settings writes, encoding or opening a stream.
+- Descriptor results preserve a reported format different from the test encoder,
+  distinguish missing fields and omit arbitrary response fields.
+  Oversized, malformed, trailing or invalid documents produce explicit errors.
+- Descriptor failures show received HTTP status without fallback data;
+  401/403 requires explicit sign-in, and cancellation retains its identity.
+  Full-page, enhanced, keyboard/mobile and error paths remain usable.
 - An explicit audio test obtains fresh Protect authorization before dialing,
   uses the returned token consistently in the WebSocket query/header/cookie,
   and never follows authorization redirects or exposes token-bearing errors.
@@ -363,6 +405,13 @@ implementation choice is to remove that redundant idle wait and immediately
 stream the existing 900 ms leading silence. An initial-data deadline is a
 hypothesis, not a confirmed firmware requirement or a verified hardware fix.
 Authentication, 24 kHz format, pacing and device settings are unchanged.
+
+On 2026-12-08 the owner selected a separate read-only audio-format diagnostic
+button using talk2horn's existing Protect sign-in, rather than further browser
+automation. This authorizes the descriptor GET and allowlisted results/errors,
+not audio, setting changes, implicit sign-in or an automatic codec change.
+The documented private endpoint is a research lead from a Protect 7.1.x
+reference; support on the operator's 7.3.74 console is not verified.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

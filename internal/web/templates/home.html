@@ -86,6 +86,22 @@
       <dl><dt>Device ID</dt><dd><code>{{.ID}}</code></dd><dt>Model</dt><dd>{{if .Type}}{{.Type}}{{else if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>MAC</dt><dd>{{if .MAC}}{{.MAC}}{{else}}Unknown{{end}}</dd><dt>Address</dt><dd>{{if .Host}}{{.Host}}{{else}}Unknown{{end}}</dd><dt>Speaker flag</dt><dd>{{.SpeakerStatus}}</dd></dl>
       <details class="device-diagnostics"><summary>Device diagnostics</summary><dl><dt>Collection</dt><dd>{{.Resource}}</dd><dt>Model key</dt><dd>{{if .ModelKey}}{{.ModelKey}}{{else}}Unknown{{end}}</dd><dt>Reported type</dt><dd>{{if .Type}}{{.Type}}{{else}}Unknown{{end}}</dd><dt>Firmware</dt><dd>{{if .FirmwareVersion}}{{.FirmwareVersion}}{{else}}Unknown{{end}}</dd><dt>Adopted</dt><dd>{{.AdoptionStatus}}</dd><dt>Connected flag</dt><dd>{{.ConnectionStatus}}</dd><dt>Reported state</dt><dd>{{if .State}}{{.State}}{{else}}Unknown{{end}}</dd><dt>Reported speaker mode</dt><dd>{{if .SpeakerState.Mode}}{{.SpeakerState.Mode}}{{else}}Unknown{{end}}</dd></dl><p class="muted">Cached at discovery; not a live transmission indicator. This application does not change speaker mode.</p></details>
       {{if .CanTestTone}}
+      <form action="/protect/audio-descriptor" method="post" hx-post="/protect/audio-descriptor" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
+        <input type="hidden" name="device_id" value="{{.ID}}">
+        {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
+        <button class="secondary" type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Check audio format (no sound)</button>
+      </form>
+      {{if eq $.DescriptorDeviceID .ID}}
+      <div class="notice" data-audio-descriptor role="status">
+        <p>Talkback descriptor HTTP status: {{if $.DescriptorHTTPStatus}}{{$.DescriptorHTTPStatus}}{{else}}No response received{{end}}.</p>
+        {{with $.TalkbackDescriptor}}
+        <dl><dt>Codec</dt><dd>{{if .TypeFmt}}{{.TypeFmt}}{{else}}Not reported{{end}}</dd><dt>Sample rate (Hz)</dt><dd>{{if .SamplingRate}}{{.SamplingRate}}{{else}}Not reported{{end}}</dd><dt>Channels</dt><dd>{{if .Channels}}{{.Channels}}{{else}}Not reported{{end}}</dd><dt>Input transport</dt><dd>{{if .TypeIn}}{{.TypeIn}}{{else}}Not reported{{end}}</dd><dt>UDP port</dt><dd>{{if .BindPort}}{{.BindPort}}{{else}}Not reported{{end}}</dd><dt>Bits per sample</dt><dd>{{if .BitsPerSample}}{{.BitsPerSample}}{{else}}Not reported{{end}}</dd></dl>
+        <p>Reported NVR-facing format, not proof of playback. This does not change the test encoder or horn settings.</p>
+        {{else}}<p>No verified audio-format descriptor. See the error above; no format is assumed.</p>{{end}}
+      </div>
+      {{end}}
       <p class="muted">Audio test: faded 440 Hz tone with leading silence. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
       <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">

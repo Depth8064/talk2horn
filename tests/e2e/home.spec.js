@@ -238,6 +238,62 @@ test('sanitized diagnostics copy handles clipboard and request failures', async 
   await expect(page.getByRole('link', { name: 'Download diagnostics' })).toHaveAttribute('href', '/protect/diagnostics');
 });
 
+test('audio-format diagnostic is explicit, silent and recoverable', async ({ page }) => {
+  await page.goto('/');
+  const csrf = await page.locator('input[name="csrf"]').first().inputValue();
+  const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
+  const fragment = (status, message) => `<p role="${status === 200 ? 'status' : 'alert'}">${message}</p>
+    <form action="/protect/audio-descriptor" method="post" hx-post="/protect/audio-descriptor" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="connection_generation" value="${generation}">
+      <input type="hidden" name="device_id" value="fixture-horn">
+      <button type="submit">Check audio format (no sound)</button>
+    </form>${status ? `<div data-audio-descriptor role="status">Talkback descriptor HTTP status: ${status}.
+      ${status === 200 ? 'Codec: aac. Sample rate: 32000. Bits per sample: Not reported. Test encoder remains 24 kHz AAC-LC.' : 'No verified audio-format descriptor.'}</div>` : ''}`;
+  await page.route('**/settings/protect', route => route.fulfill({
+    contentType: 'text/html', body: fragment(0, 'No stream will be opened.'),
+  }));
+  let requests = 0;
+  let audioRequests = 0;
+  await page.route('**/protect/{test-tone,tone-status,stop-tone}', route => {
+    audioRequests++;
+    return route.fulfill({ status: 500 });
+  });
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  await page.route('**/protect/audio-descriptor', async route => {
+    const form = new URLSearchParams(route.request().postData());
+    expect(route.request().method()).toBe('POST');
+    expect(form.get('csrf')).toBe(csrf);
+    expect(form.get('connection_generation')).toBe(generation);
+    expect(form.get('device_id')).toBe('fixture-horn');
+    expect(form.has('confirm_audio')).toBe(false);
+    requests++;
+    if (requests === 1) {
+      await pending;
+      return route.fulfill({ status: 502, contentType: 'text/html', body: fragment(404, 'Audio-format diagnostic failed. Endpoint unavailable.') });
+    }
+    return route.fulfill({ contentType: 'text/html', body: fragment(200, 'Audio-format descriptor read. No stream opened.') });
+  });
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  const check = page.getByRole('button', { name: 'Check audio format (no sound)' });
+  await expect(check).toBeVisible();
+  expect(requests).toBe(0);
+  await check.focus();
+  await page.keyboard.press('Enter');
+  await expect(check).toBeDisabled();
+  release();
+  await expect(page.getByRole('alert')).toContainText('Audio-format diagnostic failed');
+  await expect(page.locator('[data-audio-descriptor]')).toContainText('HTTP status: 404');
+  await expect(check).toBeEnabled();
+  await check.click();
+  await expect(page.locator('[data-audio-descriptor]')).toContainText('Sample rate: 32000');
+  await expect(page.locator('[data-audio-descriptor]')).toContainText('Not reported');
+  expect(requests).toBe(2);
+  expect(audioRequests).toBe(0);
+});
+
 test('tone test requires confirmation and exposes recoverable failures and stop', async ({ page }) => {
   await page.goto('/');
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
