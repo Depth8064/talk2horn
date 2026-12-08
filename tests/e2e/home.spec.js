@@ -305,6 +305,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <input type="hidden" name="device_id" value="fixture-horn">
       <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" value="1" required></label>
       <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" value="1" required></label>
+      <label><input type="checkbox" name="startup_buffer" value="yes">Send first 10 frames immediately (startup buffer experiment).</label>
       <label><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound.</label>
       <button type="submit">Play test tone</button>
     </form>
@@ -340,6 +341,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     expect(form.get('confirm_audio')).toBe('yes');
     expect(form.get('tone_level')).toBe('25');
     expect(form.get('tone_duration')).toBe('12');
+    expect(form.get('startup_buffer')).toBe('yes');
     requests++;
     await pending;
     await route.fulfill({ status: 502, contentType: 'text/html', body: fragment('Audio test failed. Fixture transport unavailable.') });
@@ -355,6 +357,9 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   expect(progressRequests).toBe(0);
   await page.getByLabel('Tone level (% digital peak)').fill('25');
   await page.getByLabel('Tone duration (seconds)').fill('12');
+  const startupBuffer = page.getByRole('checkbox', { name: 'Send first 10 frames immediately' });
+  await expect(startupBuffer).not.toBeChecked();
+  await startupBuffer.check();
   await page.getByRole('checkbox', { name: 'I understand this will play sound.' }).check();
   await play.click();
   await expect(play).toBeDisabled();

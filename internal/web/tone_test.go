@@ -146,6 +146,7 @@ func TestToneGuardsAndStop(t *testing.T) {
 		{"connection_generation": {"0"}, "device_id": {"unadopted"}, "confirm_audio": {"yes"}},
 		{"connection_generation": {"0"}, "device_id": {"camera"}, "confirm_audio": {"yes"}},
 		{"connection_generation": {"0"}, "device_id": {"forged"}, "confirm_audio": {"yes"}},
+		{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "startup_buffer": {"invalid"}},
 	} {
 		form.Set("tone_level", "1")
 		form.Set("tone_duration", "1")
@@ -249,6 +250,7 @@ func TestToneGuardsAndStop(t *testing.T) {
 		return frames, nil
 	}
 	tokenStatus.Store(http.StatusNotFound)
+	form.Set("startup_buffer", "yes")
 	go func() {
 		response := httptest.NewRecorder()
 		s.testTone(response, request(form), auth.Session{})
@@ -299,11 +301,17 @@ func TestToneGuardsAndStop(t *testing.T) {
 		if !strings.Contains(result.Body.String(), toneCompatibilityNotice) {
 			t.Fatal("stopped result omitted compatibility notice")
 		}
+		if !strings.Contains(result.Body.String(), startupBufferNotice) ||
+			!strings.Contains(result.Body.String(), `name="startup_buffer" value="yes" checked`) ||
+			!strings.Contains(logs.String(), "startup_buffer_frames=10") {
+			t.Fatal("startup buffer selection was not retained or identified")
+		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("stream did not stop promptly")
 	}
 
 	tokenStatus.Store(0)
+	form.Del("startup_buffer")
 	closeEarly.Store(true)
 	response = httptest.NewRecorder()
 	s.testTone(response, request(form), auth.Session{})

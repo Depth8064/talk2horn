@@ -1,5 +1,47 @@
 # Verification
 
+## Opt-In Startup Buffer Experiment: 2026-12-08
+
+The operator's live descriptor reported HTTP 200, AAC, 24 kHz, mono, serverudp,
+port 7004 and 16-bit sample depth. This confirms the reported NVR-facing format,
+not successful WebSocket authorization, AAC decoding or physical playback.
+
+Added an explicit off-by-default per-test checkbox to preload up to ten existing
+leading frames immediately, then resume normal monotonic pacing. Baseline
+startup, codec, authentication and device settings remain unchanged. Each frame
+is a separate binary message, with the same write/cancellation bounds. Final
+closure accounts for queued startup audio before the existing 300 ms drain.
+The selected choice is retained on results and identified in attempt logs.
+
+Executed on Windows amd64:
+
+- `go test -race -p 1 -count=1 .\internal\protect .\internal\web -run
+  'TestTalkback|TestStartupBuffer|TestSlowWrite|TestToneGuardsAndStop'`: passed.
+  The first attempt failed to compile because the new regression test lacked
+  its errors import; corrected before subsequent validation.
+- `GOMAXPROCS=2 go test -race -p 1 .\internal\protect -run
+  'TestTalkbackFramesAndCancellation/buffered|TestStartupBufferShortStreamAndCancellation|TestSlowWriteDoesNotCauseBurst'
+  -count=10`: passed. Requires ten complete messages within the 100 ms startup
+  fixture deadline, paced remaining frames, queued-duration/final-drain
+  preservation, short-stream ordering, cancellation and no hitch catch-up.
+- `npm run test:e2e -- --grep 'tone test requires confirmation'`: passed in all
+  four desktop/mobile projects, including default-unchecked state and submitted
+  opt-in alongside existing explicit sound consent, errors and Stop.
+- `GOFLAGS='-p=1 -timeout=20m' make check`: failed in the existing unbuffered
+  complete-stream case, at 261 ms cumulative scheduling drift. Vet and the other
+  Go packages passed. Limits and baseline timing assertions were not weakened.
+  A ten-repeat mixed baseline/buffered run with `GOMAXPROCS=2` also failed once
+  in the baseline at 253 ms; the isolated experimental repeat above passed.
+- `GOMAXPROCS=2 go build ./...`: passed.
+- `GOMAXPROCS=2 GOFLAGS='-p=1 -timeout=20m' make test-js test-e2e check-assets
+  check-contracts`: passed: 14 Node tests, 6 HTTP tests, 52 browser tests, assets
+  and contract structure.
+- `make docs` with Hugo on PATH, and `git diff --check`: passed.
+
+Workflow/security/container commands were not run locally because their surfaces
+and dependencies are unchanged. Hosted exact-head validation is pending at this
+point. No live buffered test, audible playback or physical Stop is claimed.
+
 ## Read-Only Audio-Format Diagnostics: 2026-12-08
 
 The operator's post-pre-roll hardware test sent two frames and then received an

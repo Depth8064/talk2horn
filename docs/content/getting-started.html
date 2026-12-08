@@ -110,6 +110,16 @@ failures are explicit. No automatic retry or sign-in is performed. Copy only
 these displayed status/format fields when investigating; remote bodies and tokens
 are never shown. The result is transient and is not included in cached inventory
 exports. Diagnostic checks and audio tests cannot run concurrently.</p>
+<p>For a controlled startup comparison, explicitly select
+<strong>Send first 10 frames immediately (startup buffer experiment)</strong>
+before confirming the audio test. It is unchecked by default. This preloads up
+to ten existing leading-silence AAC frames (about 427 ms of audio), then resumes
+normal pacing. It does not add an idle wait, change codec/authentication/settings
+or retry a failed stream. Closure allows the queued audio to drain; Stop may
+leave buffered sound briefly audible. The choice is retained on the result and
+identified in attempt logs as <code>startup_buffer_frames</code> (0 or 10).
+Start at a low level with the area clear; compare outcome, frames sent and logs
+against an unchecked test. This is an experiment, not a confirmed fix.</p>
 <p>An adopted <strong>AI Horn Speaker</strong> in the speakers collection offers
 <strong>Play test tone</strong>. Lower its volume in Protect and check
 that the surrounding area is safe first, then check the sound confirmation.

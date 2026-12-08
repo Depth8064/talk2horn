@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -60,7 +61,7 @@ func TestTalkbackUnexpectedMessageStopsPromptly(t *testing.T) {
 		frames[i] = frame
 	}
 	start := time.Now()
-	err = client.TestTone(ctx, "fixture", frames, nil)
+	err = client.TestTone(ctx, "fixture", frames, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "unexpected audio-session message") || time.Since(start) > 2*time.Second {
 		t.Fatalf("unexpected message did not terminate session promptly: %v", err)
 	}
@@ -114,7 +115,7 @@ func TestTalkbackCloseDiagnostics(t *testing.T) {
 			for i := range frames {
 				frames[i] = frame
 			}
-			err = client.TestTone(ctx, "fixture", frames, nil)
+			err = client.TestTone(ctx, "fixture", frames, false, nil)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "private-reason-must-not-escape") {
 				t.Fatalf("unexpected close diagnostic: %v", err)
 			}
@@ -123,25 +124,59 @@ func TestTalkbackCloseDiagnostics(t *testing.T) {
 }
 
 func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	frames := make([][]byte, 4)
-	var started, finished []time.Time
-	_, err := sendFrames(ctx, frames, func(ctx context.Context, _ []byte) error {
-		started = append(started, time.Now())
-		if len(started) == 1 {
-			if err := waitUntil(ctx, time.Now().Add(80*time.Millisecond)); err != nil {
-				return err
-			}
+	for _, startupBuffer := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		delayed := 1
+		if startupBuffer {
+			delayed = 11
 		}
-		finished = append(finished, time.Now())
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		frames := make([][]byte, delayed+3)
+		var started, finished []time.Time
+		_, err := sendFrames(ctx, frames, startupBuffer, func(ctx context.Context, _ []byte) error {
+			started = append(started, time.Now())
+			if len(started) == delayed {
+				if err := waitUntil(ctx, time.Now().Add(80*time.Millisecond)); err != nil {
+					return err
+				}
+			}
+			finished = append(finished, time.Now())
+			return nil
+		})
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gap := started[delayed].Sub(finished[delayed-1]); gap < 40*time.Millisecond {
+			t.Fatalf("slow write caused a catch-up burst (buffer=%t): %s", startupBuffer, gap)
+		}
 	}
-	if gap := started[1].Sub(finished[0]); gap < 40*time.Millisecond {
-		t.Fatalf("slow write caused a catch-up burst: %s", gap)
+}
+
+func TestStartupBufferShortStreamAndCancellation(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		ctx, cancel := context.WithCancel(context.Background())
+		frames := [][]byte{{1}, {2}, {3}, {4}, {5}}
+		start := time.Now()
+		writes := 0
+		end, err := sendFrames(ctx, frames, true, func(writeCtx context.Context, frame []byte) error {
+			if writeCtx.Err() != nil || frame[0] != byte(writes+1) {
+				t.Fatal("startup buffer lost frame order or cancellation")
+			}
+			writes++
+			if stop && writes == 2 {
+				cancel()
+			}
+			return nil
+		})
+		cancel()
+		if stop {
+			if !errors.Is(err, context.Canceled) || writes != 2 {
+				t.Fatal("startup buffer continued writing after cancellation")
+			}
+		} else if err != nil || writes != 5 || time.Since(start) >= 100*time.Millisecond ||
+			end.Sub(start) < time.Duration(5*1024)*time.Second/24000-time.Microsecond {
+			t.Fatalf("short startup buffer did not preserve its queued duration: %d writes, %v", writes, err)
+		}
 	}
 }
 
@@ -154,7 +189,7 @@ func TestLongTonePacing(t *testing.T) {
 	frames := make([][]byte, 733)
 	count := 0
 	var last time.Time
-	_, err := sendFrames(ctx, frames, func(ctx context.Context, _ []byte) error {
+	_, err := sendFrames(ctx, frames, false, func(ctx context.Context, _ []byte) error {
 		now := time.Now()
 		if !last.IsZero() && now.Sub(last) < 40*time.Millisecond {
 			t.Error("long stream sent a catch-up burst")
@@ -236,7 +271,7 @@ func TestTalkbackWithheldPayloadStopsStream(t *testing.T) {
 		frames[i] = frame
 	}
 	start := time.Now()
-	err = client.TestTone(ctx, "fixture", frames, nil)
+	err = client.TestTone(ctx, "fixture", frames, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "unexpected audio-session message") || time.Since(start) > 4*time.Second {
 		t.Fatalf("withheld payload blocked or hid shutdown failure: %v", err)
 	}
