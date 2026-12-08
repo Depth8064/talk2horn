@@ -103,7 +103,7 @@
       </div>
       {{end}}
       <p class="muted">Audio test: faded 440 Hz tone with leading silence. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
-      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
+      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (not $.MatrixActive) (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
         <input type="hidden" name="device_id" value="{{.ID}}">
@@ -115,8 +115,30 @@
         <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
         <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
+      <details>
+        <summary>Eight-case AAC diagnostic matrix</summary>
+        <p>One confirmed batch: 48/64 kbps, startup buffer off/on, and immediate/400 ms delayed sending. Each case uses a one-second tone, the same 24 kHz mono format, and a one-second pause between cases. The initial wait is an experiment, not the normal test behavior. Stop cancels the entire batch; the overall limit is 50 seconds. Lost authentication stops remaining cases.</p>
+        <form action="/protect/test-matrix" method="post" hx-post="/protect/test-matrix" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting $.MatrixActive (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
+          <input type="hidden" name="device_id" value="{{.ID}}">
+          {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
+          <label>Matrix tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
+          <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I authorize up to eight sound tests on {{.DisplayName}} and have checked the horn volume and area.</label>
+          <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Run diagnostic matrix</button>
+        </form>
+      </details>
+      {{if and $.MatrixJSON (eq $.MatrixDeviceID .ID)}}
+      <div data-report-controls>
+        <p>Latest sanitized matrix report (retained in memory until the next batch, connection save or restart). Review before sharing; transmission is not proof of audible playback.</p>
+        <a href="/protect/matrix-report">Download matrix report</a>
+        <button type="button" class="secondary" data-copy-diagnostics="/protect/matrix-report">Copy matrix report</button>
+        <p data-diagnostics-status role="status" hidden></p>
+        <details><summary>View report for copying</summary><pre>{{$.MatrixJSON}}</pre></details>
+      </div>
+      {{end}}
       <div class="tone-progress" data-tone-progress {{if not (and (eq $.ToneDeviceID .ID) $.ToneResult)}}hidden{{end}}>
-        <p data-tone-phase role="status">{{if eq $.ToneDeviceID .ID}}{{if eq $.ToneResult "completed"}}Transmission finished; the audio session is closed.{{else if eq $.ToneResult "stopped"}}Test stopped; buffered sound may continue briefly.{{else if eq $.ToneResult "failed"}}Test failed; see the error above.{{else}}Waiting for the test to start.{{end}}{{else}}Waiting for the test to start.{{end}}</p>
+        <p data-tone-phase role="status">{{if eq $.ToneDeviceID .ID}}{{if $.ToneMatrixResult}}Matrix ended; inspect the individual case results in the report.{{else if eq $.ToneResult "completed"}}Transmission finished; the audio session is closed.{{else if eq $.ToneResult "stopped"}}Test stopped; buffered sound may continue briefly.{{else if eq $.ToneResult "failed"}}Test failed; see the error above.{{else}}Waiting for the test to start.{{end}}{{else}}Waiting for the test to start.{{end}}</p>
         <progress aria-label="Audio frames sent" max="1" value="{{if and (eq $.ToneDeviceID .ID) (eq $.ToneResult "completed")}}1{{else}}0{{end}}" {{if and (eq $.ToneDeviceID .ID) (or (eq $.ToneResult "stopped") (eq $.ToneResult "failed"))}}hidden{{end}}></progress>
         <p data-tone-count></p>
         <small>Estimated source timing, not horn playback. Network and horn buffering may delay sound.</small>
@@ -128,6 +150,7 @@
         <input type="hidden" name="device_id" value="{{.ID}}">
         {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
         <button class="secondary" type="submit">Stop test tone</button>
+        <small>Also stops an active diagnostic matrix on this horn.</small>
       </form>
       {{end}}
     </article>{{end}}

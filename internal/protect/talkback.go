@@ -27,6 +27,13 @@ type ToneProgress struct {
 	Total       int
 	AuthMode    string
 	TokenStatus int
+	Stage       string
+	HTTPStatus  int
+}
+
+type ToneTransportOptions struct {
+	StartupBuffer bool
+	InitialDelay  time.Duration
 }
 
 const (
@@ -70,6 +77,21 @@ func (e *TalkbackClosedError) Error() string {
 }
 
 func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte, startupBuffer bool, report func(ToneProgress)) error {
+	if report != nil {
+		original := report
+		report = func(progress ToneProgress) {
+			if progress.Stage == "" {
+				original(progress)
+			}
+		}
+	}
+	return c.TestToneWithOptions(ctx, deviceID, frames, ToneTransportOptions{StartupBuffer: startupBuffer}, report)
+}
+
+func (c *Client) TestToneWithOptions(ctx context.Context, deviceID string, frames [][]byte, options ToneTransportOptions, report func(ToneProgress)) error {
+	if options.InitialDelay != 0 && options.InitialDelay != 400*time.Millisecond {
+		return errors.New("audio experiment initial delay must be zero or 400 ms")
+	}
 	// Encode and validate before opening the WebSocket: opening it arms the horn.
 	validated, err := audio.Frames(bytes.Join(frames, nil))
 	if err != nil {
@@ -93,7 +115,7 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 		c.mu.Unlock()
 		return errors.New("Protect session cookie is unavailable; sign in again before testing audio")
 	}
-	authorization, err := c.talkbackToken(ctx)
+	authorization, err := c.talkbackToken(ctx, report)
 	if err != nil {
 		c.mu.Unlock()
 		if ctx.Err() != nil {
@@ -185,9 +207,18 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 			return err
 		}
 	}
+	if options.InitialDelay != 0 {
+		update("initial_wait", 0)
+		if err := waitUntil(readCtx, time.Now().Add(options.InitialDelay)); err != nil {
+			return streamErr(err)
+		}
+	}
 	sent := 0
-	end, err := sendFrames(readCtx, frames, startupBuffer, func(ctx context.Context, frame []byte) error {
+	end, err := sendFrames(readCtx, frames, options.StartupBuffer, func(ctx context.Context, frame []byte) error {
 		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
+			if code := websocket.CloseStatus(err); code >= 0 {
+				return &TalkbackClosedError{Code: int(code)}
+			}
 			return err
 		}
 		sent++
@@ -221,7 +252,7 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 }
 
 // Caller holds c.mu. Mint per explicit attempt; never replay a failed stream.
-func (c *Client) talkbackToken(ctx context.Context) (talkbackAuthorization, error) {
+func (c *Client) talkbackToken(ctx context.Context, report func(ToneProgress)) (talkbackAuthorization, error) {
 	for _, step := range []struct {
 		stage  string
 		method string
@@ -237,6 +268,9 @@ func (c *Client) talkbackToken(ctx context.Context) (talkbackAuthorization, erro
 				err = ctx.Err()
 			}
 			return talkbackAuthorization{}, &TalkbackSetupError{Stage: step.stage, detail: err}
+		}
+		if report != nil {
+			report(ToneProgress{Phase: "authorizing", Stage: step.stage, HTTPStatus: response.StatusCode})
 		}
 		if response.StatusCode != http.StatusOK {
 			response.Body.Close()
@@ -329,6 +363,10 @@ func sendFrames(ctx context.Context, frames [][]byte, startupBuffer bool, write 
 		if err != nil {
 			if ctx.Err() != nil {
 				return time.Time{}, ctx.Err()
+			}
+			var closed *TalkbackClosedError
+			if errors.As(err, &closed) {
+				return time.Time{}, closed
 			}
 			return time.Time{}, errors.New("Protect horn audio stream interrupted")
 		}

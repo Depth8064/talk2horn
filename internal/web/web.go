@@ -61,6 +61,10 @@ type pageData struct {
 	DescriptorDeviceID   string
 	DescriptorHTTPStatus int
 	TalkbackDescriptor   *protect.TalkbackDescriptor
+	MatrixDeviceID       string
+	MatrixJSON           string
+	MatrixActive         bool
+	ToneMatrixResult     bool
 }
 
 type diagnosticsReport struct {
@@ -108,6 +112,9 @@ type server struct {
 	tone                 *toneSession
 	toneAttempts         uint64
 	encodeTone           func(context.Context, audio.ToneOptions) ([][]byte, error)
+	encodeMatrixTone     func(context.Context, audio.ToneOptions, int) ([][]byte, error)
+	matrixDeviceID       string
+	matrixJSON           string
 }
 
 type toneSession struct {
@@ -123,6 +130,8 @@ type toneSession struct {
 	totalFrames   int
 	duration      int
 	level         int
+	matrix        bool
+	matrixCase    int
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -157,8 +166,9 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 		pages: pages, store: store, sessions: auth.NewManager(), secureCookies: cfg.SecureCookies,
 		logger: logger, loginSlots: make(chan struct{}, 2),
 		findConsoles: protect.FindConsoles, searchSlots: make(chan struct{}, 1),
-		discoverySlots: make(chan struct{}, 1),
-		encodeTone:     audio.Tone,
+		discoverySlots:   make(chan struct{}, 1),
+		encodeTone:       audio.Tone,
+		encodeMatrixTone: audio.ToneAtBitrate,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -175,6 +185,8 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /protect/audio-descriptor", s.authorize(s.audioDescriptor))
 	mux.Handle("GET /protect/tone-status", s.authorize(s.toneStatus))
 	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
+	mux.Handle("POST /protect/test-matrix", s.authorize(s.testMatrix))
+	mux.Handle("GET /protect/matrix-report", s.authorize(s.matrixReport))
 	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
 	mux.Handle("GET /static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -408,7 +420,9 @@ func (s *server) data(session auth.Session) pageData {
 	if s.tone != nil {
 		data.AudioDeviceID = s.tone.deviceID
 		data.ToneStartupBuffer = s.tone.startupBuffer
+		data.MatrixActive = s.tone.matrix
 	}
+	data.MatrixDeviceID, data.MatrixJSON = s.matrixDeviceID, s.matrixJSON
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
 	}
@@ -491,6 +505,7 @@ func (s *server) saveProtect(w http.ResponseWriter, r *http.Request, session aut
 		s.mfaRequired = false
 		s.signedIn = false
 		s.consoleInfo = protect.ConsoleInfo{}
+		s.matrixDeviceID, s.matrixJSON = "", ""
 		s.connectionGeneration++
 	}
 	generation := s.connectionGeneration
@@ -733,6 +748,8 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 		Level       int    `json:"level"`
 		Attempt     uint64 `json:"attempt,omitempty"`
 		Notice      string `json:"notice,omitempty"`
+		Matrix      bool   `json:"matrix"`
+		MatrixCase  int    `json:"matrix_case"`
 	}{Phase: "idle"}
 	s.mu.Lock()
 	if operation := s.tone; operation != nil {
@@ -743,6 +760,8 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 		status.Duration = operation.duration
 		status.Level = operation.level
 		status.Attempt = operation.attempt
+		status.Matrix = operation.matrix
+		status.MatrixCase = operation.matrixCase
 		if operation.authMode == protect.TalkbackAuthSession404 {
 			status.Notice = toneCompatibilityNotice
 		}
@@ -787,34 +806,8 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	var err error
-	if r.PostForm.Get("connection_generation") != strconv.FormatUint(s.connectionGeneration, 10) {
-		err = errors.New("connection settings changed; rediscover devices before testing audio")
-	}
+	client, operation, err := s.beginTone(r, cancel, options, startupBuffer, false)
 	deviceID := r.PostForm.Get("device_id")
-	eligible := false
-	for _, device := range s.devices {
-		if device.ID == deviceID && device.CanTestTone() {
-			eligible = true
-			break
-		}
-	}
-	if err == nil && (!eligible || !s.discovered || !s.signedIn || s.client == nil || s.mfaRequired) {
-		err = errors.New("sign in and select an adopted AI Horn Speaker from the discovered inventory")
-	}
-	if err == nil && r.PostForm.Get("confirm_audio") != "yes" {
-		err = errors.New("confirm that this test will emit sound and that the horn's volume and surroundings are safe")
-	}
-	client := s.client
-	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
-		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent, startupBuffer: startupBuffer}
-	if err == nil {
-		s.toneAttempts++
-		operation.attempt = s.toneAttempts
-		s.tone = operation
-	}
-	s.mu.Unlock()
 	if err != nil {
 		data := s.data(session)
 		data.Error = err.Error()
@@ -947,6 +940,7 @@ func (s *server) stopTone(w http.ResponseWriter, r *http.Request, session auth.S
 		data.ToneLevel, data.ToneDuration = operation.level, operation.duration
 		data.ToneStartupBuffer = operation.startupBuffer
 		data.ToneResult = "stopped"
+		data.ToneMatrixResult = operation.matrix
 		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
 		if operation.authMode == protect.TalkbackAuthSession404 {
 			data.Notice = toneCompatibilityNotice + " " + data.Notice

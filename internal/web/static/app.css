@@ -51,6 +51,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .empty-mark { display: block; color: #126a65; font-size: 2rem; margin-bottom: .75rem; }
 .device-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1.5rem; }
 .device { border: 1px solid #dce5e7; border-radius: .6rem; padding: 1.2rem; min-width: 0; }
+.device [data-report-controls] pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .72rem; }
 .device-heading { display: flex; gap: .75rem; align-items: center; }
 .device-heading .muted { font-size: .73rem; }
 .device-icon { background: #e7f2ef; color: #24645a; border-radius: .4rem; padding: .7rem; font-size: .7rem; font-weight: 750; }

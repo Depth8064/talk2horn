@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strconv"
 	"time"
 )
 
@@ -27,8 +28,15 @@ func (o ToneOptions) Validate() error {
 
 // Tone controls digital signal level, not physical speaker volume.
 func Tone(ctx context.Context, options ToneOptions) ([][]byte, error) {
+	return ToneAtBitrate(ctx, options, 64000)
+}
+
+func ToneAtBitrate(ctx context.Context, options ToneOptions, bitrate int) ([][]byte, error) {
 	if err := options.Validate(); err != nil {
 		return nil, err
+	}
+	if bitrate != 48000 && bitrate != 64000 {
+		return nil, errors.New("audio experiment bitrate must be 48000 or 64000")
 	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return nil, errors.New("audio test requires FFmpeg on PATH; use the packaged Docker image or install FFmpeg")
@@ -37,7 +45,7 @@ func Tone(ctx context.Context, options ToneOptions) ([][]byte, error) {
 		"-f", "lavfi", "-i", fmt.Sprintf("aevalsrc=(%d/100)*sin(2*PI*440*t):s=24000:d=%d", options.LevelPercent, options.DurationSeconds),
 		"-af", fmt.Sprintf("afade=t=in:d=0.2,afade=t=out:st=%d.8:d=0.2,adelay=900:all=1,apad=pad_dur=0.3", options.DurationSeconds-1),
 		"-c:a", "aac", "-profile:a", "aac_low", "-ar", "24000", "-ac", "1",
-		"-b:a", "64000", "-threads", "1", "-f", "adts", "pipe:1")
+		"-b:a", strconv.Itoa(bitrate), "-threads", "1", "-f", "adts", "pipe:1")
 	output := &boundedBuffer{limit: 256 << 10}
 	cmd.Stdout, cmd.Stderr = output, io.Discard
 	cmd.WaitDelay = 500 * time.Millisecond
