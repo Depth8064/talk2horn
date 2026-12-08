@@ -52,15 +52,15 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       ref: ${{ github.sha }}
-      prototype: ${{ !inputs.full_validation }}
+      prototype: ${{ inputs.full_validation != true }}
       go: true
-      js: ${{ inputs.full_validation && needs.changes.outputs.js == 'true' }}
-      browser: ${{ inputs.full_validation && needs.changes.outputs.browser == 'true' }}
-      docs: ${{ inputs.full_validation && needs.changes.outputs.docs == 'true' }}
-      contracts: ${{ inputs.full_validation && needs.changes.outputs.contracts == 'true' }}
-      container: ${{ inputs.full_validation && needs.changes.outputs.container == 'true' }}
-      security: ${{ inputs.full_validation && needs.changes.outputs.security == 'true' }}
-      workflows: ${{ inputs.full_validation && needs.changes.outputs.workflows == 'true' }}
+      js: ${{ inputs.full_validation == true && needs.changes.outputs.js == 'true' }}
+      browser: ${{ inputs.full_validation == true && needs.changes.outputs.browser == 'true' }}
+      docs: ${{ inputs.full_validation == true && needs.changes.outputs.docs == 'true' }}
+      contracts: ${{ inputs.full_validation == true && needs.changes.outputs.contracts == 'true' }}
+      container: ${{ inputs.full_validation == true && needs.changes.outputs.container == 'true' }}
+      security: ${{ inputs.full_validation == true && needs.changes.outputs.security == 'true' }}
+      workflows: ${{ inputs.full_validation == true && needs.changes.outputs.workflows == 'true' }}
 
   gate:
     name: CI gate

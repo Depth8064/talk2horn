@@ -29,6 +29,11 @@ limits are unchanged. Playwright and full `make check` were intentionally not
 run for this CI-profile change. Hosted Linux execution, protected merge and
 image publication are not established by these local checks.
 
+The first hosted prototype run failed before the reusable checks started.
+PR events lack manual input values; boolean comparisons now prevent empty
+values from being forwarded to reusable boolean inputs. The protected CI gate
+failed rather than accepting the missing checks. Exact-head rerun is required.
+
 ## Cookie-Only Session Compatibility: 2026-12-08
 
 The operator's buffered/unbuffered attempts closed after arming at roughly
