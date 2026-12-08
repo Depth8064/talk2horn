@@ -1,5 +1,34 @@
 # Verification
 
+## Prototype CI Profile: 2026-12-08
+
+Owner decision: basic Go-only automatic CI on Linux amd64 while talk2horn is a
+pre-0.1 prototype. Keep deeper tests and full targets intact, with explicit
+manual `full_validation=true` opt-in and unchanged full release readiness.
+The profile is explicit, not inferred from inherited template version markers.
+Protected gates, read-only validation and dev image build/smoke/scan/attestation
+remain. Restore expanded automatic validation before the first talk2horn 0.1
+release.
+
+Executed on Windows amd64 with `GOFLAGS='-p=1 -timeout=20m'` and GNU Make:
+
+- `make check-prototype`: passed short Go tests across all six packages and
+  the CGO-disabled build.
+- `make check-workflows check-security`: passed workflow policy/actionlint,
+  npm audit (zero vulnerabilities) and govulncheck (no vulnerabilities found).
+- `node --test tests/unit/tooling.test.js`: passed all 13 tooling tests.
+- `npm run contracts:check`: passed all three contract structure checks.
+- `go test -short -count=1 -v ./internal/protect ./internal/audio -run
+  'TestTalkbackFramesAndCancellation|TestTalkbackHandshakeLifetime|TestSlowWriteDoesNotCauseBurst|TestStartupBufferShortStreamAndCancellation|TestLongTonePacing|TestFFmpegToneLevelAndEnvelope'`:
+  passed with all six selected tests explicitly skipped.
+- `make docs` with Hugo on PATH and `git diff --check`: passed.
+
+Real-time transport/startup pacing, delayed handshake and external FFmpeg
+integration tests are deferred in short mode; assertions and production timing
+limits are unchanged. Playwright and full `make check` were intentionally not
+run for this CI-profile change. Hosted Linux execution, protected merge and
+image publication are not established by these local checks.
+
 ## Cookie-Only Session Compatibility: 2026-12-08
 
 The operator's buffered/unbuffered attempts closed after arming at roughly
@@ -47,8 +76,9 @@ No production behavior or keyboard/disabled/error assertions were weakened.
 `npm run test:smoke -- --grep 'audio-format diagnostic'` failed without the
 readiness guard, reproducing the same navigation error.
 `npm run test:e2e -- --grep 'audio-format diagnostic' --repeat-each 5` passed
-all 20 cases with the guard. Full hosted validation remains required on the
-updated head; only one automatic review is requested for this PR.
+all 20 cases with the guard. The next hosted run failed on macOS Intel real-time
+pacing tests. The subsequent owner-selected prototype exception above replaces
+full automatic validation; only one automatic review is requested for this PR.
 
 ## Opt-In Startup Buffer Experiment: 2026-12-08
 

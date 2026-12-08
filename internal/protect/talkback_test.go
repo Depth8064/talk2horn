@@ -41,6 +41,9 @@ func serveTalkbackAuth(t *testing.T, w http.ResponseWriter, r *http.Request) boo
 }
 
 func TestTalkbackFramesAndCancellation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real-time transport pacing; run without -short for full validation")
+	}
 	for _, mode := range []string{"complete", "cancel", "startup", "buffered"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -170,6 +173,9 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 }
 
 func TestTalkbackHandshakeLifetime(t *testing.T) {
+	if testing.Short() {
+		t.Skip("delayed handshake integration; run without -short for full validation")
+	}
 	for _, mode := range []string{"delayed", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)

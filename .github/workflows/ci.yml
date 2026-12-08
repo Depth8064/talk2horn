@@ -6,6 +6,11 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_dispatch:
+    inputs:
+      full_validation:
+        description: Run preserved full readiness checks instead of prototype Go checks
+        type: boolean
+        default: false
   schedule:
     - cron: '23 7 * * 1'
 
@@ -47,14 +52,15 @@ jobs:
     uses: ./.github/workflows/validate.yml
     with:
       ref: ${{ github.sha }}
-      go: ${{ needs.changes.outputs.go == 'true' }}
-      js: ${{ needs.changes.outputs.js == 'true' }}
-      browser: ${{ needs.changes.outputs.browser == 'true' }}
-      docs: ${{ needs.changes.outputs.docs == 'true' }}
-      contracts: ${{ needs.changes.outputs.contracts == 'true' }}
-      container: ${{ needs.changes.outputs.container == 'true' }}
-      security: ${{ needs.changes.outputs.security == 'true' }}
-      workflows: ${{ needs.changes.outputs.workflows == 'true' }}
+      prototype: ${{ !inputs.full_validation }}
+      go: true
+      js: ${{ inputs.full_validation && needs.changes.outputs.js == 'true' }}
+      browser: ${{ inputs.full_validation && needs.changes.outputs.browser == 'true' }}
+      docs: ${{ inputs.full_validation && needs.changes.outputs.docs == 'true' }}
+      contracts: ${{ inputs.full_validation && needs.changes.outputs.contracts == 'true' }}
+      container: ${{ inputs.full_validation && needs.changes.outputs.container == 'true' }}
+      security: ${{ inputs.full_validation && needs.changes.outputs.security == 'true' }}
+      workflows: ${{ inputs.full_validation && needs.changes.outputs.workflows == 'true' }}
 
   gate:
     name: CI gate

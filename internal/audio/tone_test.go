@@ -47,6 +47,9 @@ func TestFramesRejectsInvalidAudio(t *testing.T) {
 }
 
 func TestFFmpegToneLevelAndEnvelope(t *testing.T) {
+	if testing.Short() {
+		t.Skip("FFmpeg encode/decode integration; run without -short for full validation")
+	}
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("FFmpeg not installed; packaged runtime is checked by container smoke test")
 	}

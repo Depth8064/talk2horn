@@ -53,6 +53,10 @@ Message syntax does not prove semantic correctness.
 Use focused subtargets during development. Docs, workflows, scanners, and container
 checks have explicit additional targets/gates; do not claim `make test` covers them.
 Node is build/test tooling, not a production server requirement.
+During the owner-selected prototype phase, `make check-prototype` runs short Go
+tests and a CGO-disabled build, without race instrumentation, browser tooling or
+real-time/FFmpeg integration checks. Preserve the full test bodies and targets;
+short mode reports the deferred checks explicitly.
 
 ### REPO-005: Change-Scoped Validation
 
@@ -62,6 +66,12 @@ contracts; shared tooling and unknown paths fail safe to wider validation.
 The final gate fails on detection errors, failed/cancelled jobs, or unknown states.
 Beta/RC/normal publication validates the exact revision with the full readiness
 suite; direct patch releases may skip prerelease publication, not release checks.
+Temporary prototype exception: automatic CI runs basic Go checks on Linux amd64
+only, plus existing read-only detection/title and protected-gate checks. Other
+validation jobs are retained but disabled automatically. Explicit manual full
+validation and release readiness retain the full suite. Restore expanded automatic
+validation before the first talk2horn 0.1 release; do not infer product readiness
+from inherited template version markers.
 
 ### REPO-006: Trust Boundaries
 
@@ -128,6 +138,8 @@ and desktop UI examples are future scope. Publish binary checksums, attestations
 source revisions, and image digests with verification instructions. Attestations
 prove provenance under their trust assumptions, not absence of malicious code.
 Changes after a tested candidate require affected checks on final source/artifacts.
+Prototype CI verifies Linux amd64 only; other native platforms are deferred, not
+claimed as validated by cross-compilation.
 
 ### REPO-012: Support And Recovery
 
@@ -166,6 +178,13 @@ versioning, public-repo features, isolated/scoped CI, explicit prereleases,
 normal-release approval, provenance, initial platforms, and lightweight recovery.
 Subsequent implementation is authorized. This assembled document remains a draft;
 wording, individual requirement approval, and fulfillment remain separately reviewable.
+
+On 2026-12-08 the owner limited pre-0.1 prototype CI to basic Go checks without
+Playwright, because current use is Docker on amd64. The owner requested retaining
+the tests rather than deleting them. Implement an explicit temporary prototype
+profile with short Go tests, full-suite manual opt-in and unchanged protected-main,
+read-only validation and image publication safeguards. The inherited template
+manifest/tag does not establish a published talk2horn release.
 
 ## Verification
 
