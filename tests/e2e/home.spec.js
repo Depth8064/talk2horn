@@ -240,6 +240,7 @@ test('sanitized diagnostics copy handles clipboard and request failures', async 
 
 test('audio-format diagnostic is explicit, silent and recoverable', async ({ page }) => {
   await page.goto('/');
+  await page.evaluate(() => { window.htmx.config.defaultSettleDelay = 200; });
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
   const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
   const fragment = (status, message) => `<p role="${status === 200 ? 'status' : 'alert'}">${message}</p>
@@ -279,6 +280,7 @@ test('audio-format diagnostic is explicit, silent and recoverable', async ({ pag
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   const check = page.getByRole('button', { name: 'Check audio format (no sound)' });
   await expect(check).toBeVisible();
+  await expect(page.locator('#workspace')).not.toHaveClass(/\bhtmx-settling\b/);
   expect(requests).toBe(0);
   await check.focus();
   await page.keyboard.press('Enter');
@@ -287,6 +289,7 @@ test('audio-format diagnostic is explicit, silent and recoverable', async ({ pag
   await expect(page.getByRole('alert')).toContainText('Audio-format diagnostic failed');
   await expect(page.locator('[data-audio-descriptor]')).toContainText('HTTP status: 404');
   await expect(check).toBeEnabled();
+  await expect(page.locator('#workspace')).not.toHaveClass(/\bhtmx-settling\b/);
   await check.click();
   await expect(page.locator('[data-audio-descriptor]')).toContainText('Sample rate: 32000');
   await expect(page.locator('[data-audio-descriptor]')).toContainText('Not reported');

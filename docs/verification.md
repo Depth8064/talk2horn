@@ -37,6 +37,19 @@ Workflow/security/container commands were not run locally; those surfaces and
 dependencies are unchanged. Hosted full validation is pending at this point.
 No live cookie-only playback or physical Stop verification is claimed.
 
+The first hosted run failed on the unchanged musl source-download connection
+timeout and the earlier diagnostic keyboard fixture. A failed-job rerun passed
+the container but reproduced native navigation in that fixture. It pressed Enter
+after insertion but before htmx's settle tasks installed form handlers.
+The fixture now makes that interval observable with a 200 ms settle delay and
+waits for the workspace's public settling class to clear before keyboard input.
+No production behavior or keyboard/disabled/error assertions were weakened.
+`npm run test:smoke -- --grep 'audio-format diagnostic'` failed without the
+readiness guard, reproducing the same navigation error.
+`npm run test:e2e -- --grep 'audio-format diagnostic' --repeat-each 5` passed
+all 20 cases with the guard. Full hosted validation remains required on the
+updated head; only one automatic review is requested for this PR.
+
 ## Opt-In Startup Buffer Experiment: 2026-12-08
 
 The operator's live descriptor reported HTTP 200, AAC, 24 kHz, mono, serverudp,
