@@ -96,6 +96,20 @@ still works without JavaScript. Review the remaining metadata before sharing.</p
 a model allowlist and any future cross-device synchronization policy require
 separate implementation and validation.</p>
 <h2>Single-horn audio test</h2>
+<p>An eligible adopted AI Horn Speaker also offers
+<strong>Check audio format (no sound)</strong>. This explicitly queries the
+configured console using talk2horn's existing Protect sign-in, without opening
+an audio stream or changing device settings. The result shows HTTP status and
+reported codec, sample rate, channels, input transport, UDP port and sample depth;
+missing fields say <strong>Not reported</strong>. This is the NVR-facing
+descriptor, not proof of playback or necessarily the horn's native codec.
+It does not change the 24 kHz AAC-LC test encoder.</p>
+<p>A 404 means the endpoint or device is unavailable; no format is inferred.
+A 401/403 requires signing in to Protect again. Malformed, oversized and network
+failures are explicit. No automatic retry or sign-in is performed. Copy only
+these displayed status/format fields when investigating; remote bodies and tokens
+are never shown. The result is transient and is not included in cached inventory
+exports. Diagnostic checks and audio tests cannot run concurrently.</p>
 <p>An adopted <strong>AI Horn Speaker</strong> in the speakers collection offers
 <strong>Play test tone</strong>. Lower its volume in Protect and check
 that the surrounding area is safe first, then check the sound confirmation.

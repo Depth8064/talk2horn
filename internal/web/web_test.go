@@ -121,7 +121,7 @@ func TestBootstrapAndRestart(t *testing.T) {
 	}, nil); got.Code != 422 {
 		t.Fatal("bootstrap password reused as replacement")
 	}
-	for _, path := range []string{"/", "/protect/tone-status", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles"} {
+	for _, path := range []string{"/", "/protect/tone-status", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles", "/protect/audio-descriptor"} {
 		method := "GET"
 		if path != "/" && path != "/protect/tone-status" {
 			method = "POST"

@@ -56,6 +56,9 @@ type pageData struct {
 	ToneLevel            int
 	ToneDuration         int
 	ToneResult           string
+	DescriptorDeviceID   string
+	DescriptorHTTPStatus int
+	TalkbackDescriptor   *protect.TalkbackDescriptor
 }
 
 type diagnosticsReport struct {
@@ -166,6 +169,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("POST /protect/sign-in", s.authorize(s.signIn))
 	mux.Handle("POST /protect/find-consoles", s.authorize(s.searchConsoles))
 	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
+	mux.Handle("POST /protect/audio-descriptor", s.authorize(s.audioDescriptor))
 	mux.Handle("GET /protect/tone-status", s.authorize(s.toneStatus))
 	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
 	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
@@ -636,6 +640,83 @@ func (s *server) diagnostics(w http.ResponseWriter, r *http.Request, session aut
 	if err := json.NewEncoder(w).Encode(report); err != nil {
 		s.logger.Warn("writing diagnostics failed", "error", err)
 	}
+}
+
+func (s *server) audioDescriptor(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	select {
+	case s.discoverySlots <- struct{}{}:
+		defer func() { <-s.discoverySlots }()
+	default:
+		data := s.data(session)
+		data.Error = "A Protect operation is already running. Wait for it to finish or stop the audio test."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
+	deviceID := r.PostForm.Get("device_id")
+	s.mu.Lock()
+	client, generation := s.client, s.connectionGeneration
+	stale := r.PostForm.Get("connection_generation") != strconv.FormatUint(generation, 10)
+	eligible := false
+	for _, device := range s.devices {
+		if device.ID == deviceID && device.CanTestTone() {
+			eligible = true
+			break
+		}
+	}
+	var err error
+	if stale {
+		err = errors.New("connection settings changed; rediscover devices before checking the audio format")
+	} else if !eligible || !s.discovered || !s.signedIn || client == nil || s.mfaRequired {
+		err = errors.New("sign in and select an adopted AI Horn Speaker from the discovered inventory")
+	}
+	s.mu.Unlock()
+	checked := err == nil
+	var descriptor *protect.TalkbackDescriptor
+	signedIn, mfaRequired := false, false
+	if checked {
+		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+		defer cancel()
+		descriptor, err = client.ReadTalkbackDescriptor(ctx, deviceID)
+		signedIn, mfaRequired = client.Authenticated(), client.MFARequired()
+	}
+	s.mu.Lock()
+	stale = stale || generation != s.connectionGeneration || client != s.client
+	if stale {
+		err = errors.New("connection settings changed; reload before checking the audio format")
+	} else if checked {
+		s.signedIn, s.mfaRequired = signedIn, mfaRequired
+	}
+	s.mu.Unlock()
+	data := s.data(session)
+	if data.ConnectionGeneration != generation {
+		stale = true
+		err = errors.New("connection settings changed; reload before checking the audio format")
+	}
+	status := http.StatusOK
+	if checked && !stale {
+		data.DescriptorDeviceID = deviceID
+		if err == nil {
+			data.DescriptorHTTPStatus = http.StatusOK
+			data.TalkbackDescriptor = descriptor
+		} else {
+			var failure *protect.TalkbackDescriptorError
+			if errors.As(err, &failure) {
+				data.DescriptorHTTPStatus = failure.HTTPStatus
+			}
+		}
+	}
+	if err != nil {
+		data.Error = "Audio-format diagnostic failed. " + err.Error()
+		status = http.StatusBadGateway
+		if !checked || stale {
+			status = http.StatusUnprocessableEntity
+		}
+		s.logger.Warn("horn audio descriptor check failed", "http_status", data.DescriptorHTTPStatus, "error", err)
+	} else {
+		data.Notice = "Audio-format descriptor read. No audio stream was opened or device settings changed; the test encoder remains 24 kHz AAC-LC."
+		s.logger.Info("horn audio descriptor checked", "http_status", data.DescriptorHTTPStatus)
+	}
+	s.render(w, r, data, status)
 }
 
 func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
