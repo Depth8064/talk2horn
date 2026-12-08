@@ -10,7 +10,7 @@ weight = 4
 
 Deliver a usable browser-first application incrementally. This slice covers
 single-administrator authentication, durable Protect connection settings, and
-read-only inventory and an explicit, bounded single-horn test tone. SIP, zones
+read-only inventory and explicit, bounded single-horn audio tests. SIP, zones
 and live audio are later work.
 
 ## Ownership
@@ -249,6 +249,41 @@ Implementation defaults proposed for review: 12-second request context, the
 existing REST client's 10-second timeout, a 16 KiB response bound, short ASCII
 format labels, positive reported sample rate/channel count and valid port/depth.
 
+### WEB-009: Explicit Single-Horn Diagnostic Matrix
+
+Offer a separate confirmed batch beside the unchanged single-tone test. Use
+WEB-007's eligible cached horn, authentication, CSRF, generation and shared
+nonqueued-operation guards. The operator explicitly authorizes up to eight
+sequential configurations: 64/48 kbps AAC-LC at 24 kHz mono, startup buffer
+off/on, and immediate/400 ms delayed initial sending. This delay is an
+experiment only, not a new single-test default. Use a one-second tone with the
+selected integer 0–100% digital level (default 1%), existing pre-roll/fades,
+one-second inter-case pauses and a 50-second total deadline. Stop and request
+cancellation stop the entire batch; no later cases start. Do not refresh
+authentication, retry a case, guess endpoints, or change horn settings. Stop
+the remaining batch on lost authentication; other failed configurations may
+continue as distinct explicitly authorized cases.
+
+Read the bounded WEB-008 descriptor once and encode both bitrates before
+opening audio sessions. Preserve descriptor failures as failures, not assumed
+formats. Export eight case entries, including explicit skipped reasons after
+encoding, cancellation/deadline or authentication failure. Include cached
+allowlisted firmware/capabilities, TLS-verification choice, descriptor/status,
+encoding time, case settings, observed authorization statuses, time to socket
+open/first completed write, elapsed time after opening, frame counts,
+write-interval bounds, setup stage/status and numeric close status when known.
+Unavailable timing/close values are null; status zero means no response observed.
+Counters describe local writes, not acknowledgments or physical playback.
+Batch completion means all configurations were attempted, not that they worked.
+
+Keep only the latest sanitized report in memory. Clear it on an accepted new
+batch, a successful connection save or restart. Authenticated download/copy
+must not contact Protect or rerun tests. Omit device/console names, IDs, MACs,
+addresses, accounts, secrets, token-bearing URLs, arbitrary remote messages
+and response bodies. Use escaped report rendering, visible copy/download
+errors and an ordinary form/download path without JavaScript. Do not advertise
+an unimplemented Opus/WebRTC configuration as a matrix case.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -340,12 +375,27 @@ exist yet.
   the operation. Browser failure remains visible; ordinary POST controls remain
   available without JavaScript.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
+- Matrix rejects unconfirmed, stale or ineligible requests and overlaps without
+  opening audio. Its report contains all eight unique configurations and safe
+  metadata/timings, never secrets or device identifiers. Failed cases preserve
+  observed statuses; lost authentication skips the remainder without refresh.
+  Stop during preparation prevents every audio case and releases the reservation.
+  Download reads the cached report without any new Protect requests.
 - Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
   not create repeated candidates. Socket errors and overlapping searches are visible.
 - Searching does not clear unsaved credentials in the enhanced form; selecting a
   candidate explicitly reloads the form and does not persist or authenticate it.
 
 ## Decisions
+
+Owner decision recorded 2026-12-08: add a single-button eight-case AAC matrix
+with one sanitized report to reduce manual back-and-forth. The owner selected
+bitrate × preload × initial-wait comparisons, sequential execution, one horn,
+one-second tones, the existing Stop control, a 50-second ceiling and termination
+on lost authentication. This explicitly permits the delayed-start comparison
+for WEB-009 only; WEB-007's immediate-start default remains unchanged.
+No playback success, WebRTC signaling compatibility, guessed endpoint probes,
+automatic retries or device-setting changes are approved or verified.
 
 Explicit owner choices: web UI from the start, not CLI-first; built-in single
 administrator login; environment/.env bootstrap with forced first replacement.

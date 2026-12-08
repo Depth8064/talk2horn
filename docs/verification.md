@@ -1,5 +1,47 @@
 # Verification
 
+## Single-Horn Diagnostic Matrix: 2026-12-08
+
+The owner selected eight explicit AAC comparisons: 64/48 kbps, startup preload
+off/on, and immediate/400 ms delayed initial sending. The normal single-tone
+path remains unchanged. Each configuration runs at most once; Stop, request
+cancellation, the 50-second ceiling and lost authentication stop later cases.
+The report contains all eight entries, with explicit failures/skips and
+allowlisted metadata/status/timing fields, not proof of audible playback.
+
+Executed on Windows amd64 with the existing native FFmpeg 9.1:
+
+- `go test -short -count=1 ./internal/audio ./internal/protect ./internal/web`:
+  passed, including actual 48/64 kbps encoding, eight distinct TLS/WebSocket
+  fixture cases, authentication termination and report sanitization.
+- `go test -short -count=1 ./internal/web -run
+  'TestMatrix|TestToneGuardsAndStop'`: passed after final Stop/report-invalidation
+  changes. Fixtures confirm Stop during encoding prevents every audio session,
+  downloads make no Protect requests, and successful saves clear the report.
+- `npm exec -- playwright test --project=chromium --grep
+  'matrix nested form|tone test requires confirmation|sanitized diagnostics copy'`:
+  three passed. The nested batch form displays case/frame progress and keeps
+  Stop available; existing single-tone and clipboard error behavior passed.
+- `node --check internal/web/static/app.js`, `npm run contracts:check`,
+  `git diff --check`, and `make docs`: passed.
+
+Initial focused runs caught a misplaced test declaration and changed legacy
+progress callback ordering; both were corrected. A fixture initially closed
+during the ten-frame preload before a close code was observable; it now consumes
+the preload before closing. The report retains null for unobserved close status
+rather than inventing a peer-sent code.
+
+Bare `make check` initially failed because `make` was absent from PATH. The
+existing compiler bundle supplies GNU `mingw32-make.exe`; full validation passed
+through that executable, with the installed compiler/FFmpeg on PATH and
+`GOFLAGS='-p=1 -timeout=20m'`: vet, race tests across all six Go packages,
+formatting/build, 14 Node tests, six HTTP tests, all 56 browser tests across four
+projects, assets and contracts. The final small Stop/report-invalidation changes
+were also covered by the focused web test command above.
+No dependency, Docker, workflow or publishing surface changed; security,
+workflow and container checks were not run. No live matrix or physical Stop
+verification, hosted CI, merge or dev-image publication is claimed.
+
 ## Prototype CI Profile: 2026-12-08
 
 Owner decision: basic Go-only automatic CI on Linux amd64 while talk2horn is a

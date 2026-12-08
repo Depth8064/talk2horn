@@ -2,7 +2,7 @@ const toneMonitors = new WeakMap();
 
 function monitorTone(form, resuming = false) {
   if (toneMonitors.has(form)) return toneMonitors.get(form);
-  const display = form.parentElement.querySelector('[data-tone-progress]');
+  const display = form.closest('article.device')?.querySelector('[data-tone-progress]') ?? form.parentElement.querySelector('[data-tone-progress]');
   const phase = display.querySelector('[data-tone-phase]');
   const count = display.querySelector('[data-tone-count]');
   const bar = display.querySelector('progress');
@@ -45,20 +45,27 @@ function monitorTone(form, resuming = false) {
       } else {
         const messages = {
           preparing: 'Preparing audio.',
+          authorizing: 'Authorizing the audio session.',
           connecting: 'Opening the audio session.',
           arming: 'Audio session open; starting pre-roll.',
+          initial_wait: 'Experimental 400 ms initial wait.',
+          between_cases: 'Pausing between matrix cases.',
           draining: 'All frames sent; allowing the audio session to drain.',
           stopping: 'Stopping the audio session.',
         };
         let message = messages[status.phase];
         if (status.phase === 'sending') {
           const seconds = status.frames_sent * 1024 / 24000;
-          if (status.level === 0) message = 'Sending silence (0% level).';
+          if (status.matrix) message = 'Sending matrix case audio; playback is unverified.';
+          else if (status.level === 0) message = 'Sending silence (0% level).';
           else if (seconds < 0.9) message = 'Sending estimated leading silence.';
           else if (seconds < 0.9 + status.duration) message = 'Sending estimated tone portion.';
           else message = 'Sending estimated trailing silence.';
         }
         if (message && status.notice) message += ` ${status.notice}`;
+        if (message && status.matrix) message = status.matrix_case > 0
+          ? `Matrix case ${status.matrix_case} of 8. ${message}`
+          : `Matrix preparation. ${message}`;
         setPhase(message ?? 'Audio test status unavailable.');
         bar.max = Math.max(status.total_frames, 1);
         bar.value = status.frames_sent;
@@ -91,7 +98,7 @@ document.addEventListener('htmx:beforeRequest', event => {
     event.detail.xhr.addEventListener('loadend', () => {
       stop();
       if (form.isConnected) {
-        const display = form.parentElement.querySelector('[data-tone-progress]');
+        const display = form.closest('article.device')?.querySelector('[data-tone-progress]') ?? form.parentElement.querySelector('[data-tone-progress]');
         display.querySelector('[data-tone-phase]').textContent = 'Request ended; audio status is unknown. Check the error and use Stop if needed.';
         display.querySelector('progress').hidden = true;
         display.querySelector('[data-tone-count]').textContent = '';
@@ -142,7 +149,7 @@ for (const event of ['htmx:responseError', 'htmx:sendError', 'htmx:timeout']) {
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-copy-diagnostics]');
   if (!button) return;
-  const status = document.querySelector('[data-diagnostics-status]');
+  const status = button.closest('[data-report-controls]')?.querySelector('[data-diagnostics-status]') ?? document.querySelector('[data-diagnostics-status]');
   button.disabled = true;
   try {
     if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {

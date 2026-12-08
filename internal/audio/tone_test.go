@@ -104,6 +104,11 @@ func TestFFmpegToneLevelAndEnvelope(t *testing.T) {
 }
 
 func TestToneAdjustments(t *testing.T) {
+	for _, bitrate := range []int{0, 32000, 128000} {
+		if _, err := ToneAtBitrate(context.Background(), ToneOptions{LevelPercent: 1, DurationSeconds: 1}, bitrate); err == nil {
+			t.Fatalf("invalid experiment bitrate accepted: %d", bitrate)
+		}
+	}
 	for _, options := range []ToneOptions{
 		{LevelPercent: -1, DurationSeconds: 1},
 		{LevelPercent: 101, DurationSeconds: 1},
@@ -154,5 +159,19 @@ func TestToneAdjustments(t *testing.T) {
 				t.Fatalf("decoded signal peak is too high: %f", peak)
 			}
 		})
+	}
+}
+
+func TestToneBitrateExperiment(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("FFmpeg not installed")
+	}
+	for _, bitrate := range []int{48000, 64000} {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		frames, err := ToneAtBitrate(ctx, ToneOptions{LevelPercent: 1, DurationSeconds: 1}, bitrate)
+		cancel()
+		if err != nil || len(frames) < 50 || len(frames) > 60 {
+			t.Fatalf("bitrate %d did not produce bounded AAC-LC 24 kHz mono frames: %d %v", bitrate, len(frames), err)
+		}
 	}
 }

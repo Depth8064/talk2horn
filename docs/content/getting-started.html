@@ -130,6 +130,27 @@ WebSocket opens rather than waiting with no data. This is the amplifier warm-up
 interval, not a device-ready acknowledgement. Start low and increase gradually: 100% can be very loud and
 digital level does not determine physical loudness. Saved volume and alarms are not
 changed. Camera playback is not offered.</p>
+<h3>One-button diagnostic matrix</h3>
+<p>Expand <strong>Eight-case AAC diagnostic matrix</strong> on the selected horn,
+choose a low digital level (default 1%), confirm up to eight sound tests, and
+select <strong>Run diagnostic matrix</strong>. Each case uses a one-second tone
+at 24 kHz mono. The batch compares 48/64 kbps, startup buffer off/on and
+immediate/400 ms delayed sending, with a one-second pause between cases.
+The delayed start is a comparison experiment, not a change to the normal test.
+The whole batch has a 50-second limit; lost authentication stops later cases.
+No configuration is retried and no horn settings are changed.</p>
+<p><strong>Stop test tone</strong> also stops the whole matrix. When it finishes,
+use <strong>Copy matrix report</strong>, <strong>Download matrix report</strong>
+or expand <strong>View report for copying</strong>. The JSON includes eight
+case entries (including skipped cases), firmware/capabilities, a descriptor
+check, encoding times, observed authorization statuses, connection/write
+timings, frame counts and close statuses. Null means unobserved; HTTP status
+zero means no response observed. A completed batch is not proof of successful
+playback, and successful writes are not horn acknowledgments. Review the
+sanitized report before sharing; it omits names, IDs, MACs, addresses, credentials,
+tokens and raw console bodies. Downloads never rerun tests. Only the latest
+report is retained in memory until another batch, connection save or restart;
+download it to keep a file. Opus/WebRTC is not implemented in this matrix.</p>
 <p><strong>Stop test tone</strong> cancels a running encoder/stream; audio already
 buffered in the horn may briefly continue. Only one Protect operation runs at a
 time, and connection saves are blocked during a test. A completed transmission
