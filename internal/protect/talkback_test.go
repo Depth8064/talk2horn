@@ -41,7 +41,7 @@ func serveTalkbackAuth(t *testing.T, w http.ResponseWriter, r *http.Request) boo
 }
 
 func TestTalkbackFramesAndCancellation(t *testing.T) {
-	for _, mode := range []string{"complete", "cancel", "startup"} {
+	for _, mode := range []string{"complete", "cancel", "startup", "buffered"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
@@ -74,7 +74,7 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 				}
 				defer conn.CloseNow()
 				readCtx := ctx
-				if mode == "startup" {
+				if mode == "startup" || mode == "buffered" {
 					var stopReading context.CancelFunc
 					readCtx, stopReading = context.WithTimeout(ctx, 100*time.Millisecond)
 					defer stopReading()
@@ -89,6 +89,9 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 						t.Error("message is not one complete binary ADTS frame")
 					}
 					times = append(times, time.Now())
+					if mode == "buffered" && len(times) == 10 {
+						readCtx = ctx
+					}
 					if (mode == "cancel" && len(times) == 2) || mode == "startup" {
 						cancel()
 					}
@@ -110,10 +113,10 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 			}
 			start := time.Now()
 			var progress []ToneProgress
-			err = client.TestTone(ctx, "horn & id", frames, func(update ToneProgress) {
+			err = client.TestTone(ctx, "horn & id", frames, mode == "buffered", func(update ToneProgress) {
 				progress = append(progress, update)
 			})
-			if mode != "complete" {
+			if mode != "complete" && mode != "buffered" {
 				if !errors.Is(err, context.Canceled) {
 					t.Fatalf("canceled stream: %v", err)
 				}
@@ -121,7 +124,7 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			times := <-received
-			if mode != "complete" {
+			if mode != "complete" && mode != "buffered" {
 				if len(times) > 3 || time.Since(start) > 2*time.Second {
 					t.Fatal("cancellation did not stop audio promptly")
 				}
@@ -143,10 +146,20 @@ func TestTalkbackFramesAndCancellation(t *testing.T) {
 					t.Fatal("wrong frame count")
 				}
 				elapsed := times[52].Sub(times[0])
-				if elapsed < 2150*time.Millisecond || elapsed > 2500*time.Millisecond {
+				minimum, maximum, firstPaced := 2150*time.Millisecond, 2500*time.Millisecond, 1
+				if mode == "buffered" {
+					minimum, maximum, firstPaced = 1770*time.Millisecond, 2120*time.Millisecond, 10
+					if times[9].Sub(times[0]) >= 100*time.Millisecond {
+						t.Fatal("initial buffer was not sent within its startup deadline")
+					}
+					if time.Since(times[0]) < time.Duration(53*1024)*time.Second/24000+290*time.Millisecond {
+						t.Fatal("stream closed before queued audio and the final drain completed")
+					}
+				}
+				if elapsed < minimum || elapsed > maximum {
 					t.Fatalf("incorrect frame pacing: %s", elapsed)
 				}
-				for i := 1; i < len(times); i++ {
+				for i := firstPaced; i < len(times); i++ {
 					if times[i].Sub(times[i-1]) < 15*time.Millisecond {
 						t.Fatal("audio frames were sent in a catch-up burst")
 					}
@@ -202,7 +215,7 @@ func TestTalkbackHandshakeLifetime(t *testing.T) {
 			}
 			armed := false
 			start := time.Now()
-			err = client.TestTone(ctx, "fixture", frames, func(progress ToneProgress) {
+			err = client.TestTone(ctx, "fixture", frames, false, func(progress ToneProgress) {
 				if progress.Phase == "arming" {
 					armed = true
 					cancel()
@@ -249,7 +262,7 @@ func TestTalkbackMissingSessionCookie(t *testing.T) {
 	for i := range frames {
 		frames[i] = frame
 	}
-	err = client.TestTone(context.Background(), "fixture", frames, nil)
+	err = client.TestTone(context.Background(), "fixture", frames, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "session cookie is unavailable") || upgrades != 0 || client.Authenticated() {
 		t.Fatal("missing session cookie did not require explicit sign-in before dialing")
 	}
@@ -283,7 +296,7 @@ func TestTalkbackRefusalRequiresExplicitSignIn(t *testing.T) {
 	for i := range frames {
 		frames[i] = frame
 	}
-	err = client.TestTone(context.Background(), "fixture", frames, nil)
+	err = client.TestTone(context.Background(), "fixture", frames, false, nil)
 	if err == nil || strings.Contains(err.Error(), "private-response") || upgrades != 1 || client.Authenticated() {
 		t.Fatal("refused session leaked its body, replayed audio, or retained authentication")
 	}
@@ -344,7 +357,7 @@ func TestTalkbackTokenFailuresDoNotDialOrFallback(t *testing.T) {
 			for i := range frames {
 				frames[i] = frame
 			}
-			err = client.TestTone(context.Background(), "fixture", frames, nil)
+			err = client.TestTone(context.Background(), "fixture", frames, false, nil)
 			wantRequests := 3
 			if tc.stage == "bootstrap" {
 				wantRequests = 2
@@ -394,7 +407,7 @@ func TestTalkbackTokenCancellation(t *testing.T) {
 		frames[i] = frame
 	}
 	start := time.Now()
-	err = client.TestTone(ctx, "fixture", frames, nil)
+	err = client.TestTone(ctx, "fixture", frames, false, nil)
 	if !errors.Is(err, context.Canceled) || requests != 3 || time.Since(start) > time.Second {
 		t.Fatalf("token cancellation did not stop setup promptly: %v", err)
 	}
@@ -438,7 +451,7 @@ func TestTalkbackMintsFreshTokenForExplicitRetry(t *testing.T) {
 		frames[i] = frame
 	}
 	for attempt := 1; attempt <= 2; attempt++ {
-		err := client.TestTone(context.Background(), "fixture", frames, nil)
+		err := client.TestTone(context.Background(), "fixture", frames, false, nil)
 		if err == nil || strings.Contains(err.Error(), "token/") || strings.Contains(err.Error(), "private-") ||
 			minted != attempt || upgrades != attempt {
 			t.Fatalf("unexpected explicit retry result: %v, minted=%d upgrades=%d", err, minted, upgrades)
@@ -508,7 +521,7 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 				frames[i] = frame
 			}
 			var progress []ToneProgress
-			err = client.TestTone(ctx, "fixture", frames, func(update ToneProgress) { progress = append(progress, update) })
+			err = client.TestTone(ctx, "fixture", frames, false, func(update ToneProgress) { progress = append(progress, update) })
 			if err == nil || strings.Contains(err.Error(), "private-") || strings.Contains(err.Error(), "-cookie") {
 				t.Fatalf("unsafe compatibility outcome: %v", err)
 			}
@@ -590,7 +603,7 @@ func TestTalkbackCancellationAfterAuthorizationHeaders(t *testing.T) {
 				frames[i] = frame
 			}
 			done := make(chan error, 1)
-			go func() { done <- client.TestTone(ctx, "fixture", frames, nil) }()
+			go func() { done <- client.TestTone(ctx, "fixture", frames, false, nil) }()
 			select {
 			case <-bodyRead:
 			case <-ctx.Done():

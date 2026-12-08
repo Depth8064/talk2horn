@@ -29,6 +29,7 @@ var content embed.FS
 
 const sessionCookie = "talk2horn_session"
 const toneCompatibilityNotice = "Protect token endpoint returned HTTP 404; using the signed-in session token for this test."
+const startupBufferNotice = "Startup buffer experiment selected (10 initial frames, then normal pacing). Playback remains unverified."
 
 type pageData struct {
 	View                 string
@@ -56,6 +57,7 @@ type pageData struct {
 	ToneLevel            int
 	ToneDuration         int
 	ToneResult           string
+	ToneStartupBuffer    bool
 	DescriptorDeviceID   string
 	DescriptorHTTPStatus int
 	TalkbackDescriptor   *protect.TalkbackDescriptor
@@ -109,17 +111,18 @@ type server struct {
 }
 
 type toneSession struct {
-	attempt     uint64
-	authMode    string
-	deviceID    string
-	cancel      context.CancelFunc
-	stopped     bool
-	done        chan struct{}
-	phase       string
-	framesSent  int
-	totalFrames int
-	duration    int
-	level       int
+	startupBuffer bool
+	attempt       uint64
+	authMode      string
+	deviceID      string
+	cancel        context.CancelFunc
+	stopped       bool
+	done          chan struct{}
+	phase         string
+	framesSent    int
+	totalFrames   int
+	duration      int
+	level         int
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -404,6 +407,7 @@ func (s *server) data(session auth.Session) pageData {
 		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil, ToneLevel: 1, ToneDuration: 1}
 	if s.tone != nil {
 		data.AudioDeviceID = s.tone.deviceID
+		data.ToneStartupBuffer = s.tone.startupBuffer
 	}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
@@ -760,6 +764,18 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		s.render(w, r, data, http.StatusUnprocessableEntity)
 		return
 	}
+	bufferChoice := r.PostForm.Get("startup_buffer")
+	if bufferChoice != "" && bufferChoice != "yes" {
+		data := s.data(session)
+		data.Error = "Select the startup buffer checkbox or leave it unchecked."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
+	startupBuffer := bufferChoice == "yes"
+	bufferFrames := 0
+	if startupBuffer {
+		bufferFrames = 10
+	}
 	select {
 	case s.discoverySlots <- struct{}{}:
 		defer func() { <-s.discoverySlots }()
@@ -792,7 +808,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	client := s.client
 	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
-		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent}
+		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent, startupBuffer: startupBuffer}
 	if err == nil {
 		s.toneAttempts++
 		operation.attempt = s.toneAttempts
@@ -807,7 +823,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	encodeCtx, encodeCancel := context.WithTimeout(ctx, 5*time.Second)
 	started := time.Now()
-	s.logger.Info("horn audio test started", "attempt", operation.attempt, "phase", "preparing")
+	s.logger.Info("horn audio test started", "attempt", operation.attempt, "phase", "preparing", "startup_buffer_frames", bufferFrames)
 	frames, err := s.encodeTone(encodeCtx, options)
 	encodeCancel()
 	if err == nil {
@@ -818,7 +834,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		}
 		s.mu.Unlock()
 		s.logger.Info("horn audio test progress", "attempt", operation.attempt, "phase", "connecting", "stage", "authorization")
-		err = client.TestTone(ctx, deviceID, frames, func(progress protect.ToneProgress) {
+		err = client.TestTone(ctx, deviceID, frames, startupBuffer, func(progress protect.ToneProgress) {
 			s.mu.Lock()
 			previous := operation.phase
 			if progress.AuthMode != "" {
@@ -856,9 +872,10 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	s.mu.Unlock()
 	data := s.data(session)
 	data.ToneDeviceID, data.ToneLevel, data.ToneDuration = deviceID, options.LevelPercent, options.DurationSeconds
+	data.ToneStartupBuffer = startupBuffer
 	status := http.StatusOK
 	logFields := []any{"attempt", operation.attempt, "phase", phase, "auth_mode", authMode,
-		"frames_sent", framesSent, "elapsed_ms", time.Since(started).Milliseconds()}
+		"frames_sent", framesSent, "elapsed_ms", time.Since(started).Milliseconds(), "startup_buffer_frames", bufferFrames}
 	if stopped && errors.Is(err, context.Canceled) {
 		s.logger.Info("horn audio test stopped", logFields...)
 		data.ToneResult = "stopped"
@@ -886,6 +903,9 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	}
 	if authMode == protect.TalkbackAuthSession404 {
 		data.Notice = strings.TrimSpace(toneCompatibilityNotice + " " + data.Notice)
+	}
+	if startupBuffer {
+		data.Notice = strings.TrimSpace(startupBufferNotice + " " + data.Notice)
 	}
 	s.render(w, r, data, status)
 }
@@ -925,10 +945,14 @@ func (s *server) stopTone(w http.ResponseWriter, r *http.Request, session auth.S
 	} else {
 		data.ToneDeviceID = operation.deviceID
 		data.ToneLevel, data.ToneDuration = operation.level, operation.duration
+		data.ToneStartupBuffer = operation.startupBuffer
 		data.ToneResult = "stopped"
 		data.Notice = "Audio test stopped. Buffered audio may briefly continue at the horn."
 		if operation.authMode == protect.TalkbackAuthSession404 {
 			data.Notice = toneCompatibilityNotice + " " + data.Notice
+		}
+		if operation.startupBuffer {
+			data.Notice = startupBufferNotice + " " + data.Notice
 		}
 	}
 	s.render(w, r, data, status)

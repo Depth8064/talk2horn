@@ -69,7 +69,7 @@ func (e *TalkbackClosedError) Error() string {
 	return fmt.Sprintf("Protect horn audio stream closed unexpectedly (WebSocket code %d)", e.Code)
 }
 
-func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte, report func(ToneProgress)) error {
+func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte, startupBuffer bool, report func(ToneProgress)) error {
 	// Encode and validate before opening the WebSocket: opening it arms the horn.
 	validated, err := audio.Frames(bytes.Join(frames, nil))
 	if err != nil {
@@ -182,7 +182,7 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 		}
 	}
 	sent := 0
-	end, err := sendFrames(readCtx, frames, func(ctx context.Context, frame []byte) error {
+	end, err := sendFrames(readCtx, frames, startupBuffer, func(ctx context.Context, frame []byte) error {
 		if err := conn.Write(ctx, websocket.MessageBinary, frame); err != nil {
 			return err
 		}
@@ -287,15 +287,19 @@ func closeAudioSession(conn *websocket.Conn) error {
 	return conn.CloseNow()
 }
 
-func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context, []byte) error) (time.Time, error) {
+func sendFrames(ctx context.Context, frames [][]byte, startupBuffer bool, write func(context.Context, []byte) error) (time.Time, error) {
 	start := time.Now()
+	preload := 1
+	if startupBuffer {
+		preload = min(10, len(frames))
+	}
 	var drift time.Duration
 	var lastComplete time.Time
 	interval := time.Second * audio.FrameSamples / audio.SampleRate
 	driftLimit := 250*time.Millisecond + time.Duration(max(0, len(frames)-53))*10*time.Millisecond
 	for i, frame := range frames {
-		deadline := start.Add(time.Duration(int64(i)*audio.FrameSamples) * time.Second / audio.SampleRate)
-		if !lastComplete.IsZero() && deadline.Before(lastComplete.Add(interval)) {
+		deadline := start.Add(time.Duration(int64(max(0, i-preload+1))*audio.FrameSamples) * time.Second / audio.SampleRate)
+		if i >= preload && !lastComplete.IsZero() && deadline.Before(lastComplete.Add(interval)) {
 			shift := lastComplete.Add(interval).Sub(deadline)
 			start = start.Add(shift)
 			deadline = deadline.Add(shift)
@@ -305,7 +309,7 @@ func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context
 			return time.Time{}, err
 		}
 		// Shift the remaining deadlines after a hitch instead of bursting catch-up frames.
-		if late := time.Since(deadline); late > 20*time.Millisecond {
+		if late := time.Since(deadline); late > 20*time.Millisecond && (!startupBuffer || i >= preload) {
 			if late > 250*time.Millisecond {
 				return time.Time{}, fmt.Errorf("audio test stopped because a scheduling hitch reached %s; retry on an idle host", late.Round(time.Millisecond))
 			}
@@ -325,8 +329,12 @@ func sendFrames(ctx context.Context, frames [][]byte, write func(context.Context
 			return time.Time{}, errors.New("Protect horn audio stream interrupted")
 		}
 		lastComplete = time.Now()
+		if startupBuffer && i == preload-1 {
+			start = lastComplete
+		}
 	}
-	return lastComplete.Add(interval), nil
+	// Include the initial queued frames so closing cannot truncate their playback.
+	return lastComplete.Add(time.Duration(preload) * interval), nil
 }
 
 func waitUntil(ctx context.Context, deadline time.Time) error {

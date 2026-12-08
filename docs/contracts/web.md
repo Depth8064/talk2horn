@@ -171,6 +171,13 @@ Send one complete AAC-LC ADTS frame per
 binary message, at nominal 1024/24000-second monotonic deadlines.
 After a scheduling hitch, shift remaining deadlines rather than burst catch-up
 frames; abort if cumulative correction exceeds the bounded tolerance.
+An explicitly selected, off-by-default startup-buffer experiment sends up to
+ten initial frames immediately, then resumes those same pacing/hitch bounds.
+No extra idle delay or automatic retry is introduced. Keep each frame a separate
+binary message and preserve ordering, write bounds and cancellation during
+preload. Account for queued initial audio before final drain/transport closure.
+Retain the choice on the selected horn's result and identify it in safe attempt
+logs. The startup preload is a bounded experiment, not established compatibility.
 After the final drain, close the underlying WebSocket transport without waiting
 for a peer close handshake, which may stall on an incomplete payload.
 Do not expose console bodies, cookies, passwords or encoder stderr.
@@ -413,6 +420,15 @@ not audio, setting changes, implicit sign-in or an automatic codec change.
 The documented private endpoint is a research lead from a Protect 7.1.x
 reference; support on the operator's 7.3.74 console is not verified.
 
+Later on 2026-12-08 the operator's descriptor returned HTTP 200 with AAC,
+24 kHz, mono, serverudp, port 7004 and 16-bit sample depth. This confirms
+reported NVR-facing metadata, not successful WebSocket authorization/decoding.
+The owner requested a bounded initial-buffer experiment after comparing the
+reference's approximately ten-frame preload with our steady startup pacing.
+Implement it as an explicit off-by-default choice so the existing baseline
+remains available. No codec, authentication, device-setting or extra-idle-delay
+change is authorized by this experiment. Physical success remains unverified.
+
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;
 12-hour in-memory sessions (maximum 128); five login attempts per direct peer
@@ -432,3 +448,10 @@ Tests, browser checks, container checks, and hardware observations are separate
 evidence. Windows filesystem replacement
 must not be described as a universal atomic/crash-durable guarantee.
 No real console, credentials, SIP registration, or physical audio has been tested.
+- Startup preload is off by default and requires an explicit per-test checkbox;
+  invalid values fail before encoding or dialing. The selected choice survives
+  stopped/failed results, works with native forms/htmx and is identified in logs.
+- The preload sends ten ordered complete messages inside a 100 ms fixture
+  startup deadline, then maintains normal paced gaps without catch-up bursts.
+  Short streams do not duplicate frames; cancellation interrupts preload, and
+  closure allows the queued audio duration plus the existing final drain.
