@@ -28,7 +28,7 @@ import (
 var content embed.FS
 
 const sessionCookie = "talk2horn_session"
-const toneCompatibilityNotice = "Protect token endpoint returned HTTP 404; using the signed-in session token for this test."
+const toneCompatibilityNotice = "Protect token endpoint returned HTTP 404; using the signed-in session cookie only for this test."
 const startupBufferNotice = "Startup buffer experiment selected (10 initial frames, then normal pacing). Playback remains unverified."
 
 type pageData struct {

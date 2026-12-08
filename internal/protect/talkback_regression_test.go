@@ -124,6 +124,9 @@ func TestTalkbackCloseDiagnostics(t *testing.T) {
 }
 
 func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real-time write pacing; run without -short for full validation")
+	}
 	for _, startupBuffer := range []bool{false, true} {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		delayed := 1
@@ -153,6 +156,9 @@ func TestSlowWriteDoesNotCauseBurst(t *testing.T) {
 }
 
 func TestStartupBufferShortStreamAndCancellation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("startup buffer timing; run without -short for full validation")
+	}
 	for _, stop := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(context.Background())
 		frames := [][]byte{{1}, {2}, {3}, {4}, {5}}
@@ -181,6 +187,9 @@ func TestStartupBufferShortStreamAndCancellation(t *testing.T) {
 }
 
 func TestLongTonePacing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("long real-time pacing; run without -short for full validation")
+	}
 	if os.Getenv("TALK2HORN_LONG_AUDIO_TEST") != "1" {
 		t.Skip("set TALK2HORN_LONG_AUDIO_TEST=1 for the real-time 30-second pacing test")
 	}

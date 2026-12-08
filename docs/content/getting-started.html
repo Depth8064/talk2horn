@@ -155,7 +155,9 @@ Each explicit test uses the signed-in session to refresh Protect CSRF and reques
 a separate Protect token. Talkback sends that token in its query, X-Token header
 and TOKEN cookie, with console Origin but without REST CSRF or unrelated cookies.
 If bootstrap succeeds but the separate token endpoint returns HTTP 404,
-the test uses the current session token in those same three locations. A warning
+the test uses the current session TOKEN cookie and console Origin, without a
+<code>token</code> query or <code>X-Token</code> header. This cookie-only
+compatibility path does not change the minted-token handshake. A warning
 appears in live progress, the final result and logs; it is not proof of playback.
 Bootstrap failures and all other token failures stop before opening the horn.
 A 401/403 requires signing in again and explicitly

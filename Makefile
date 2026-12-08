@@ -1,12 +1,13 @@
 .SHELLFLAGS := -eu -o pipefail -c
 SHELL := bash
 .DEFAULT_GOAL := help
-.PHONY: help run build setup test test-go test-unit test-js test-e2e test-smoke vet fmt check check-go check-assets check-contracts docs docs-serve docs-contracts check-workflows check-security check-container
+.PHONY: help run build setup test test-go test-unit test-js test-e2e test-smoke vet fmt check check-go check-prototype check-assets check-contracts docs docs-serve docs-contracts check-workflows check-security check-container
 
 help:
 	@echo "make setup       Install locked JS tools and Playwright browsers"
 	@echo "make test        Run all Go, JS/unit, API, and browser tests"
 	@echo "make check       Full tests, static checks, contracts, asset verification, build"
+	@echo "make check-prototype Short Go tests and static build only (prototype CI)"
 	@echo "make test-go     Race-enabled Go tests (requires a C compiler)"
 	@echo "make test-js     JS/unit and browserless API tests"
 	@echo "make test-e2e    Desktop browsers and mobile Chromium"
@@ -49,6 +50,10 @@ fmt:
 check-go: vet test-go
 	@test -z "$$(gofmt -l cmd internal)" || (echo "Run make fmt"; exit 1)
 	go build ./...
+
+check-prototype:
+	CGO_ENABLED=0 go test -short -count=1 ./...
+	CGO_ENABLED=0 go build ./...
 
 check-assets:
 	npm run assets:check
