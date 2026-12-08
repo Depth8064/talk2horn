@@ -49,7 +49,9 @@ cookie, with console Origin but without the REST cookie jar, CSRF header or
 whole-request timeout. Each explicit test first uses the signed-in REST session
 to GET bootstrap for CSRF and POST <code>/proxy/protect/api/auth/token</code>.
 Responses are bounded. Only token POST 404 after successful bootstrap selects
-the current session TOKEN for the same query/header/cookie handshake, with a
+the current session TOKEN cookie plus console Origin, with only the speaker ID
+in the query and no X-Token header. Minted-token authentication retains its
+query/header/cookie handshake. The 404 compatibility path retains a
 logged warning and visible compatibility notice. All other authorization
 failures stop; audio is never replayed. Typed setup errors distinguish bootstrap,
 token and WebSocket stages with HTTP status. Server logs use an in-memory attempt

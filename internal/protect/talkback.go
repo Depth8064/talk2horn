@@ -107,12 +107,16 @@ func (c *Client) TestTone(ctx context.Context, deviceID string, frames [][]byte,
 	}
 	endpoint := *c.base
 	endpoint.Scheme, endpoint.Path = "wss", "/proxy/protect/ws/talkback"
-	endpoint.RawQuery = url.Values{"speaker": {deviceID}, "token": {authorization.token}}.Encode()
+	query := url.Values{"speaker": {deviceID}}
 	headers := http.Header{
-		"Origin":  {c.base.String()},
-		"Cookie":  {(&http.Cookie{Name: "TOKEN", Value: authorization.token}).String()},
-		"X-Token": {authorization.token},
+		"Origin": {c.base.String()},
+		"Cookie": {(&http.Cookie{Name: "TOKEN", Value: authorization.token}).String()},
 	}
+	if authorization.mode == TalkbackAuthProtectToken {
+		query.Set("token", authorization.token)
+		headers.Set("X-Token", authorization.token)
+	}
+	endpoint.RawQuery = query.Encode()
 	// Keep TLS and redirect policy without REST cookies, CSRF or whole-request timeout.
 	streamClient := *c.http
 	streamClient.Timeout = 0

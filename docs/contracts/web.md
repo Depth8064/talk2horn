@@ -147,7 +147,9 @@ signed-in REST session to GET Protect bootstrap for current CSRF, then POST
 send it in the WebSocket `token` query, `X-Token` header and TOKEN cookie, with
 console Origin, without REST CSRF or unrelated cookies. If and only if bootstrap
 succeeds and the token POST returns HTTP 404, use the current bounded,
-cookie-safe session TOKEN in the same three handshake locations. Log a warning
+cookie-safe session TOKEN only in the TOKEN cookie, with console Origin and
+the speaker ID query. Do not include a `token` query or `X-Token` header in this
+404 compatibility path; the minted-token handshake remains unchanged. Log a warning
 and show the compatibility notice in live progress and the final result,
 including failed/stopped results. This selects authentication before opening a
 stream, not a replay after failure. Bootstrap failures, other token statuses,
@@ -270,6 +272,10 @@ exist yet.
 - An explicit audio test obtains fresh Protect authorization before dialing,
   uses the returned token consistently in the WebSocket query/header/cookie,
   and never follows authorization redirects or exposes token-bearing errors.
+- Only token POST 404 after successful bootstrap selects cookie-only session
+  authentication; fixtures require Origin, the exact speaker query and current
+  TOKEN cookie with no token query, X-Token, REST CSRF or unrelated cookies.
+  Cookie rotation is honored; an expired session cannot open a socket.
 - Token-endpoint 404 after successful bootstrap uses the current session token
   once, with a visible/logged warning; it never replays after stream failure.
 - Bootstrap 404 and refused/malformed/other failed token responses stop without
@@ -428,6 +434,15 @@ reference's approximately ten-frame preload with our steady startup pacing.
 Implement it as an explicit off-by-default choice so the existing baseline
 remains available. No codec, authentication, device-setting or extra-idle-delay
 change is authorized by this experiment. Physical success remains unverified.
+
+Subsequently on 2026-12-08, buffered attempts closed after about 29 and 61 ms
+from arming, versus about 64 ms unbuffered. The owner requested the next bounded
+handshake comparison: only the token-POST-404 path uses the current session TOKEN
+as a cookie, without treating it as a minted token in the query/X-Token header.
+This matches the cookie-only reference handshake documented for Protect 7.1.x.
+Minted-token authentication, codec, pacing, optional preload and no-replay
+behavior remain unchanged. The observed mismatch is verified; its causal role
+and live playback compatibility are not.
 
 Implementation defaults proposed for review, not independently owner-approved:
 16-character minimum password; PBKDF2-HMAC-SHA256 with 600,000 iterations;

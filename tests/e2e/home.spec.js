@@ -364,7 +364,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   await play.click();
   await expect(play).toBeDisabled();
   await expect(page.locator('[data-tone-phase]')).toHaveText('Audio session open; starting pre-roll.');
-  const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session token for this test.';
+  const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session cookie only for this test.';
   progress = { ...progress, notice: compatibilityNotice };
   await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio session open; starting pre-roll. ${compatibilityNotice}`);
   progress = { ...progress, notice: '', phase: 'sending', frames_sent: 10 };

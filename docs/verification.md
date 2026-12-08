@@ -1,5 +1,42 @@
 # Verification
 
+## Cookie-Only Session Compatibility: 2026-12-08
+
+The operator's buffered/unbuffered attempts closed after arming at roughly
+29.3 ms (10 frames), 63.7 ms (2 frames), and 60.9 ms (11 frames).
+Test lengths differed, but none reached the existing 900 ms warm-up interval.
+Ten-frame preloading alone did not prevent the early close.
+
+Only token POST 404 after successful bootstrap now selects session TOKEN cookie
+plus Origin and the speaker query, without a token query or X-Token header.
+This matches the pinned reference's session handshake, not verified compatibility
+with the operator's firmware. Minted-token authentication, audio format, pacing,
+optional startup buffering, cancellation and no-replay behavior are unchanged.
+
+Executed on Windows amd64:
+
+- `go test -race -p 1 -count=1 .\internal\protect .\internal\web -run
+  'TestTalkbackToken|TestTalkbackCancellationAfterAuthorizationHeaders|TestToneGuardsAndStop'`:
+  passed. Cookie-only fixtures assert exact query/Origin, absence of token/CSRF
+  headers and unrelated cookies, session rotation, expiry and no replay.
+- `npm run test:e2e -- --grep 'tone test requires confirmation'`: passed across
+  all four browser projects with the updated compatibility notice.
+- A broader focused run also included existing real-time pacing; its buffered
+  case failed at 290 ms scheduling drift. The isolated auth checks above passed.
+- `GOMAXPROCS=2 GOFLAGS='-p=1 -timeout=20m' make check` with FFmpeg on PATH:
+  first run passed all Go tests, then failed formatting in the edited header map.
+  Formatted that file. The rerun hit existing complete/buffered pacing drift
+  guards at 252/274 ms; stopped the already-failed run while web tests were still
+  pending. No timing thresholds or pacing implementation were changed.
+- `GOMAXPROCS=2 GOFLAGS='-p=1 -timeout=20m' go build ./...`: passed.
+- `GOMAXPROCS=2 GOFLAGS='-p=1 -timeout=20m' make test-js test-e2e check-assets
+  check-contracts`: passed, including 14 Node, 6 HTTP and 52 browser tests.
+- `make docs` with Hugo on PATH, formatting check and `git diff --check`: passed.
+
+Workflow/security/container commands were not run locally; those surfaces and
+dependencies are unchanged. Hosted full validation is pending at this point.
+No live cookie-only playback or physical Stop verification is claimed.
+
 ## Opt-In Startup Buffer Experiment: 2026-12-08
 
 The operator's live descriptor reported HTTP 200, AAC, 24 kHz, mono, serverudp,

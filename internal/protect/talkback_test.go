@@ -463,11 +463,13 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 	for _, mode := range []string{"existing", "rotated", "expired"} {
 		t.Run(mode, func(t *testing.T) {
 			requests, upgrades := 0, 0
-			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var console *httptest.Server
+			console = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				requests++
 				switch r.URL.Path {
 				case "/api/auth/login":
 					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "session-cookie", Path: "/"})
+					http.SetCookie(w, &http.Cookie{Name: "unrelated", Value: "rest-only", Path: "/"})
 				case "/proxy/protect/api/bootstrap":
 					w.Header().Set("X-CSRF-Token", "fixture-csrf")
 					fmt.Fprint(w, `{}`)
@@ -489,9 +491,10 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 					}
 					cookie, err := r.Cookie("TOKEN")
 					if err != nil || cookie.Value != want || len(r.Cookies()) != 1 ||
-						r.URL.Query().Get("token") != want || r.Header.Get("X-Token") != want ||
-						r.Header.Get("X-CSRF-Token") != "" {
-						t.Error("compatibility handshake did not use only the current session token")
+						r.URL.Query().Has("token") || len(r.URL.Query()) != 1 || r.URL.Query().Get("speaker") != "horn & id" ||
+						len(r.Header.Values("X-Token")) != 0 || len(r.Header.Values("X-CSRF-Token")) != 0 ||
+						r.Header.Get("Origin") != console.URL {
+						t.Error("compatibility handshake did not use only the current session cookie and Origin")
 					}
 					conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 					if err != nil {
@@ -521,7 +524,7 @@ func TestTalkbackToken404Compatibility(t *testing.T) {
 				frames[i] = frame
 			}
 			var progress []ToneProgress
-			err = client.TestTone(ctx, "fixture", frames, false, func(update ToneProgress) { progress = append(progress, update) })
+			err = client.TestTone(ctx, "horn & id", frames, false, func(update ToneProgress) { progress = append(progress, update) })
 			if err == nil || strings.Contains(err.Error(), "private-") || strings.Contains(err.Error(), "-cookie") {
 				t.Fatalf("unsafe compatibility outcome: %v", err)
 			}
