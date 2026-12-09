@@ -3,6 +3,8 @@
 !go.sum
 !LICENSE
 !LICENSE.websocket
+!LICENSE.go-opus
+!LICENSE.simd
 !Dockerfile
 !cmd/
 !cmd/**
