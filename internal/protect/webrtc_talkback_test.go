@@ -213,10 +213,32 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 				fail(err)
 				return
 			}
+			var answerLines []string
+			candidates := 0
+			for _, line := range strings.Split(peer.LocalDescription().SDP, "\r\n") {
+				if strings.HasPrefix(line, "a=candidate:") {
+					candidates++
+					if err := writeWebRTCJSON(ctx, socket, struct {
+						Event     string `json:"event"`
+						Candidate string `json:"candidate"`
+					}{"icecandidate", line}); err != nil {
+						fail(err)
+						return
+					}
+					continue
+				}
+				if line != "a=end-of-candidates" {
+					answerLines = append(answerLines, line)
+				}
+			}
+			if candidates == 0 {
+				fail(errors.New("test peer did not gather ICE candidates"))
+				return
+			}
 			if err := writeWebRTCJSON(ctx, socket, struct {
 				Event  string `json:"event"`
 				Answer string `json:"answer"`
-			}{"answer", peer.LocalDescription().SDP}); err != nil {
+			}{"answer", strings.Join(answerLines, "\r\n")}); err != nil {
 				fail(err)
 				return
 			}
@@ -261,6 +283,7 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	}
 	if bootstrap == nil || !bootstrap.AnswerReceived || !bootstrap.AnswerApplied ||
 		!bootstrap.PlaceholderOpen || bootstrap.Failure != "" || bootstrap.Rejected != 1 ||
+		bootstrap.Candidates < 2 ||
 		bootstrap.CandidateFormat != "candidate" || bootstrap.CandidateError != "incomplete" {
 		t.Fatalf("missing bootstrap progress: %+v", bootstrap)
 	}
@@ -356,22 +379,25 @@ func TestWebRTCBootstrapSkipsMalformedCandidate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			events := make(chan webRTCEvent, 4)
+			events := make(chan webRTCEvent, 5)
 			invalid := webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":"a=candidate:private"}`)}
+			valid := webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":"a=candidate:1 1 udp 2130706431 127.0.0.1 54321 typ host"}`)}
 			answerEvent := webRTCEvent{channel: "bootstrap", data: answerJSON}
 			if beforeAnswer {
 				events <- invalid
+				events <- valid
 				events <- answerEvent
 			} else {
 				events <- answerEvent
 				events <- invalid
+				events <- valid
 			}
 			events <- webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":""}`)}
 			events <- webRTCEvent{channel: "placeholder_open"}
 			diagnostic, err := waitWebRTCBootstrap(context.Background(), peer, events)
 			if err != nil || !diagnostic.AnswerApplied || !diagnostic.PlaceholderOpen ||
 				diagnostic.Rejected != 1 || diagnostic.CandidateFormat != "sdp_attribute" ||
-				!diagnostic.EndOfCandidates || diagnostic.Candidates != 2 {
+				!diagnostic.EndOfCandidates || diagnostic.Candidates != 3 {
 				t.Fatalf("unexpected diagnostics: %+v, %v", diagnostic, err)
 			}
 			encoded, err := json.Marshal(diagnostic)
