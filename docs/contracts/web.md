@@ -404,6 +404,10 @@ local writes as proof of physical playback.
   report without aborting other candidates. End-of-candidates markers are
   accepted; applying a valid candidate that fails remains an explicit error.
   The console-only remote-address restriction remains unchanged.
+- Trickle candidates in SDP attribute form (`a=candidate:`) are accepted as
+  well as `candidate:` form, including before the answer is applied. This is
+  an implementation compatibility case within the existing experiment, not a
+  new owner decision or evidence of hardware support.
 
 ## Dependencies
 
@@ -659,6 +663,14 @@ On Windows amd64, `go test -race .\internal\protect -run TestWebRTC -count=3`
 passed for malformed candidates, candidate limits and a simulated media peer.
 `make check` passed before the final test-only additions; the updated focused
 Go tests and `make docs` passed afterward. Horn playback remains unverified.
+
+The operator's version-6 report showed five rejected `sdp_attribute`
+candidates, each categorized as a foundation parse error, followed by a
+bootstrap deadline. No WebRTC audio was sent; physical playback remains
+unverified. On Windows amd64, `go test -race .\internal\protect -run
+TestWebRTC -count=3`, `make check`, and `make docs` passed after normalizing
+the SDP attribute prefix. A simulated peer received Opus using trickled
+SDP-attribute candidates absent from its answer.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection

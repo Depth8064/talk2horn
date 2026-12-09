@@ -339,15 +339,19 @@ func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, event
 				if message.Candidate == nil || diagnostic.Candidates > 128 {
 					return fail("invalid_candidate", "invalid WebRTC candidate")
 				}
-				if *message.Candidate == "" {
+				candidateValue := *message.Candidate
+				if strings.HasPrefix(candidateValue, "a=candidate:") {
+					candidateValue = strings.TrimPrefix(candidateValue, "a=")
+				}
+				if candidateValue == "" {
 					diagnostic.EndOfCandidates = true
-				} else if _, err := ice.UnmarshalCandidate(*message.Candidate); err != nil {
+				} else if _, err := ice.UnmarshalCandidate(candidateValue); err != nil {
 					diagnostic.Rejected++
 					diagnostic.CandidateError = webRTCCandidateError(err)
 					diagnostic.CandidateFormat = webRTCCandidateFormat(*message.Candidate)
 					continue
 				}
-				candidate := webrtc.ICECandidateInit{Candidate: *message.Candidate, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
+				candidate := webrtc.ICECandidateInit{Candidate: candidateValue, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
 				if diagnostic.AnswerApplied {
 					if err := peer.AddICECandidate(candidate); err != nil {
 						diagnostic.Rejected++
