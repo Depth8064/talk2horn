@@ -57,7 +57,7 @@ for development/testing only; no Node production server or frontend bundler.
 
 ## Start here
 
-Install Go **1.27.4** (see `go.mod`), then:
+Install Go **1.27.5** (see `go.mod`), then:
 
 ```sh
 # Bash: choose a unique bootstrap password (at least 16 characters).
