@@ -1,0 +1,661 @@
+package protect
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Depth8064/talk2horn/internal/audio"
+	"github.com/coder/websocket"
+	"github.com/pion/ice/v4"
+	"github.com/pion/logging"
+	"github.com/pion/sdp/v3"
+	"github.com/pion/webrtc/v4"
+	"github.com/pion/webrtc/v4/pkg/media"
+)
+
+const webRTCCaseTimeout = 20 * time.Second
+
+type webRTCEvent struct {
+	channel string
+	data    []byte
+	err     error
+}
+
+func webRTCID() (string, error) {
+	var value [16]byte
+	if _, err := rand.Read(value[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(value[:]), nil
+}
+
+func webRTCFailure(stage string, status int, detail string) error {
+	return &TalkbackSetupError{Stage: stage, HTTPStatus: status, detail: errors.New(detail)}
+}
+
+func (c *Client) TestWebRTCTone(ctx context.Context, deviceID string, frames [][]byte, report func(ToneProgress)) error {
+	if err := validateOpusFrames(frames); err != nil {
+		return err
+	}
+	if deviceID == "" || len(deviceID) > 256 {
+		return errors.New("select a valid discovered horn")
+	}
+	ctx, cancel := context.WithTimeout(ctx, webRTCCaseTimeout)
+	defer cancel()
+	progress := func(phase, stage string, status, sent int) {
+		if report != nil {
+			report(ToneProgress{Phase: phase, Stage: stage, HTTPStatus: status, FramesSent: sent, Total: len(frames)})
+		}
+	}
+
+	c.mu.Lock()
+	if !c.loggedIn || c.mfaRequired {
+		c.mu.Unlock()
+		return webRTCFailure("webrtc_bootstrap", 0, "sign in to Protect before starting an audio test")
+	}
+	var token string
+	for _, cookie := range c.http.Jar.Cookies(c.base) {
+		if cookie.Name == "TOKEN" && cookie.Value != "" {
+			token = cookie.Value
+			break
+		}
+	}
+	if token == "" {
+		c.loggedIn = false
+		c.mu.Unlock()
+		return webRTCFailure("webrtc_bootstrap", 0, "Protect session cookie is unavailable")
+	}
+	endpoint := *c.base
+	endpoint.Scheme, endpoint.Path = "wss", "/api/ws/webrtc/local"
+	headers := http.Header{"Origin": {c.base.String()}, "Cookie": {(&http.Cookie{Name: "TOKEN", Value: token}).String()}}
+	if c.csrf != "" {
+		headers.Set("X-CSRF-Token", c.csrf)
+	}
+	client := *c.http
+	client.Timeout, client.Jar = 0, nil
+	host := c.base.Hostname()
+	c.mu.Unlock()
+
+	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(ips) == 0 {
+		return webRTCFailure("webrtc_bootstrap", 0, "unable to resolve the configured console")
+	}
+	allowed := make(map[netip.Addr]bool, len(ips))
+	for _, ip := range ips {
+		if !ip.IsUnspecified() && !ip.IsMulticast() {
+			allowed[ip.Unmap()] = true
+		}
+	}
+	if len(allowed) == 0 {
+		return webRTCFailure("webrtc_bootstrap", 0, "the configured console has no valid network address")
+	}
+	settings := webrtc.SettingEngine{}
+	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4, webrtc.NetworkTypeUDP6})
+	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	settings.SetRemoteIPFilter(func(ip net.IP) bool {
+		addr, ok := netip.AddrFromSlice(ip)
+		return ok && allowed[addr.Unmap()]
+	})
+	for ip := range allowed {
+		if ip.IsLoopback() {
+			settings.SetIncludeLoopbackCandidate(true)
+			break
+		}
+	}
+	settings.LoggerFactory = &logging.DefaultLoggerFactory{DefaultLogLevel: logging.LogLevelDisabled}
+	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	peer, err := api.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		return webRTCFailure("webrtc_peer", 0, "unable to create a WebRTC peer")
+	}
+	defer peer.Close()
+
+	events := make(chan webRTCEvent, 32)
+	enqueue := func(event webRTCEvent) {
+		select {
+		case events <- event:
+		case <-ctx.Done():
+		default:
+			cancel()
+		}
+	}
+	peer.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
+			enqueue(webRTCEvent{err: errors.New("WebRTC peer disconnected")})
+		}
+	})
+	placeholder, err := peer.CreateDataChannel("placeholder", nil)
+	if err != nil {
+		return webRTCFailure("webrtc_peer", 0, "unable to open the bootstrap channel")
+	}
+	placeholder.OnOpen(func() { enqueue(webRTCEvent{channel: "placeholder_open"}) })
+	offer, err := peer.CreateOffer(nil)
+	if err != nil {
+		return webRTCFailure("webrtc_offer", 0, "unable to create the WebRTC offer")
+	}
+	gathered := webrtc.GatheringCompletePromise(peer)
+	if err := peer.SetLocalDescription(offer); err != nil {
+		return webRTCFailure("webrtc_offer", 0, "unable to prepare the WebRTC offer")
+	}
+	select {
+	case <-ctx.Done():
+		return webRTCFailure("webrtc_offer", 0, "WebRTC candidate gathering timed out or was canceled")
+	case <-gathered:
+	}
+	connectionID, err := webRTCID()
+	if err != nil {
+		return webRTCFailure("webrtc_offer", 0, "unable to create a session identifier")
+	}
+	progress("connecting", "webrtc_bootstrap", 0, 0)
+	socket, response, err := websocket.Dial(ctx, endpoint.String(), &websocket.DialOptions{HTTPClient: &client, HTTPHeader: headers})
+	if err != nil {
+		status := 0
+		if response != nil {
+			status = response.StatusCode
+			if status == http.StatusUnauthorized || status == http.StatusForbidden {
+				c.mu.Lock()
+				c.loggedIn = false
+				c.mu.Unlock()
+			}
+		}
+		return webRTCFailure("webrtc_bootstrap", status, "unable to open the authenticated signaling connection")
+	}
+	defer socket.CloseNow()
+	socket.SetReadLimit(webRTCFrameLimit)
+	progress("connecting", "webrtc_bootstrap", http.StatusSwitchingProtocols, 0)
+	initial := struct {
+		ConnectionID string `json:"connectionId"`
+		Event        string `json:"event"`
+		Seq          int    `json:"seq"`
+		ICEServers   []any  `json:"iceServers"`
+		Offer        string `json:"offer"`
+	}{connectionID, "offer", 0, []any{}, peer.LocalDescription().SDP}
+	if err := writeWebRTCJSON(ctx, socket, initial); err != nil {
+		return webRTCFailure("webrtc_bootstrap", 0, "unable to send the WebRTC offer")
+	}
+	go func() {
+		for {
+			kind, data, err := socket.Read(ctx)
+			if err != nil {
+				enqueue(webRTCEvent{channel: "bootstrap", err: err})
+				return
+			}
+			if kind != websocket.MessageText {
+				enqueue(webRTCEvent{channel: "bootstrap", err: errors.New("invalid signaling message")})
+				return
+			}
+			enqueue(webRTCEvent{channel: "bootstrap", data: data})
+		}
+	}()
+	if err := waitWebRTCBootstrap(ctx, peer, events); err != nil {
+		return err
+	}
+	if err := writeWebRTCJSON(ctx, socket, struct {
+		Event string `json:"event"`
+		Seq   int    `json:"seq"`
+	}{"icecomplete", 1}); err != nil {
+		return webRTCFailure("webrtc_bootstrap", 0, "unable to complete WebRTC signaling")
+	}
+	socket.CloseNow()
+	progress("connecting", "webrtc_channels", 0, 0)
+	return c.runWebRTCAudio(ctx, api, peer, deviceID, frames, events, enqueue, progress)
+}
+
+func writeWebRTCJSON(ctx context.Context, socket *websocket.Conn, value any) error {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return socket.Write(ctx, websocket.MessageText, payload)
+}
+
+func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, events <-chan webRTCEvent) error {
+	answered := false
+	opened := false
+	var pending []webrtc.ICECandidateInit
+	for !answered || !opened {
+		select {
+		case <-ctx.Done():
+			return webRTCFailure("webrtc_connect", 0, "WebRTC connection timed out or was canceled")
+		case event := <-events:
+			if event.err != nil {
+				return webRTCFailure("webrtc_connect", 0, "WebRTC bootstrap closed before connecting")
+			}
+			if event.channel == "placeholder_open" {
+				opened = true
+				continue
+			}
+			if event.channel != "bootstrap" {
+				continue
+			}
+			var message struct {
+				Event      string  `json:"event"`
+				Answer     string  `json:"answer"`
+				Candidate  string  `json:"candidate"`
+				Mid        *string `json:"mid"`
+				MLineIndex *uint16 `json:"mline_index"`
+			}
+			if err := json.Unmarshal(event.data, &message); err != nil {
+				return webRTCFailure("webrtc_connect", 0, "invalid WebRTC signaling response")
+			}
+			switch message.Event {
+			case "answer":
+				if answered || message.Answer == "" || peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: message.Answer}) != nil {
+					return webRTCFailure("webrtc_connect", 0, "invalid WebRTC answer")
+				}
+				answered = true
+				for _, candidate := range pending {
+					if err := peer.AddICECandidate(candidate); err != nil {
+						return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+					}
+				}
+				pending = nil
+			case "icecandidate":
+				if message.Candidate == "" || len(pending) >= 128 {
+					return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+				}
+				candidate := webrtc.ICECandidateInit{Candidate: message.Candidate, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
+				if answered {
+					if err := peer.AddICECandidate(candidate); err != nil {
+						return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+					}
+				} else {
+					pending = append(pending, candidate)
+				}
+			case "error":
+				return webRTCFailure("webrtc_connect", 0, "Protect rejected WebRTC signaling")
+			}
+		}
+	}
+	return nil
+}
+
+func webRTCRequestPath(path string, values url.Values) string {
+	return path + "?" + values.Encode()
+}
+
+func webRTCTrackMatches(msid, value string) bool {
+	fields := strings.Fields(value)
+	return len(fields) > 0 && fields[0] == msid
+}
+
+type webRTCTrack struct {
+	*webrtc.TrackLocalStaticSample
+	bound chan struct{}
+	once  sync.Once
+}
+
+func (t *webRTCTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParameters, error) {
+	codec, err := t.TrackLocalStaticSample.Bind(ctx)
+	if err == nil {
+		t.once.Do(func() { close(t.bound) })
+	}
+	return codec, err
+}
+
+func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webrtc.PeerConnection,
+	deviceID string, frames [][]byte, events <-chan webRTCEvent, enqueue func(webRTCEvent),
+	progress func(string, string, int, int),
+) (result error) {
+	openChannel := func(label string) (*webrtc.DataChannel, error) {
+		channel, err := peer.CreateDataChannel(label, nil)
+		if err != nil {
+			return nil, err
+		}
+		channel.OnOpen(func() { enqueue(webRTCEvent{channel: label + "_open"}) })
+		channel.OnMessage(func(message webrtc.DataChannelMessage) {
+			if message.IsString || len(message.Data) > webRTCFrameLimit {
+				enqueue(webRTCEvent{channel: label, err: errors.New("invalid data channel message")})
+				return
+			}
+			enqueue(webRTCEvent{channel: label, data: append([]byte(nil), message.Data...)})
+		})
+		return channel, nil
+	}
+	signaling, err := openChannel("ws:/api/ws/webrtc/signaling")
+	if err != nil {
+		return webRTCFailure("webrtc_channels", 0, "unable to create the signaling channel")
+	}
+	apiChannel, err := openChannel("api:1")
+	if err != nil {
+		return webRTCFailure("webrtc_channels", 0, "unable to create the API channel")
+	}
+	audioTrack, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
+		MimeType: webrtc.MimeTypeOpus, ClockRate: audio.OpusClockRate, Channels: 2,
+	}, "tone", "talk2horn")
+	if err != nil {
+		return webRTCFailure("webrtc_audio", 0, "unable to create the WebRTC audio track")
+	}
+	track := &webRTCTrack{TrackLocalStaticSample: audioTrack, bound: make(chan struct{})}
+	requestID, err := webRTCID()
+	if err != nil {
+		return webRTCFailure("webrtc_livestream", 0, "unable to create a request identifier")
+	}
+	sessionID, err := webRTCID()
+	if err != nil {
+		return webRTCFailure("webrtc_livestream", 0, "unable to create a session identifier")
+	}
+	talkbackID, err := webRTCID()
+	if err != nil {
+		return webRTCFailure("webrtc_talkback", 0, "unable to create a request identifier")
+	}
+	livePath := webRTCRequestPath("/proxy/protect/api/tcp/livestream", url.Values{
+		"camera": {deviceID}, "channel": {"1"}, "lens": {"0"}, "requestId": {requestID},
+		"sessionId": {sessionID}, "source": {"ucore"}, "type": {"fmp4"},
+	})
+	apiOpen, signalingOpen, requested, answered, talkbackRequested, talkbackResponded := false, false, false, false, false, false
+	stage := "webrtc_channels"
+	streamID, pendingOffer, headerID := "", "", ""
+	defer func() {
+		if streamID == "" {
+			return
+		}
+		var err error
+		if signaling.ReadyState() != webrtc.DataChannelStateOpen {
+			err = errors.New("signaling channel is closed")
+		} else {
+			err = sendWebRTCSignal(signaling, struct {
+				Type string `json:"type"`
+				MSID string `json:"msid"`
+			}{"remove", streamID})
+			if err == nil {
+				err = waitWebRTCFlush(signaling)
+			}
+		}
+		if err != nil {
+			progress("stopping", "webrtc_cleanup_failed", 0, 0)
+			if result == nil {
+				result = webRTCFailure("webrtc_cleanup", 0, "unable to end the WebRTC stream cleanly")
+			}
+		}
+	}()
+	var trackSender *webrtc.RTPSender
+	for !talkbackResponded || !answered {
+		select {
+		case <-ctx.Done():
+			return webRTCFailure(stage, 0, "WebRTC negotiation timed out or was canceled")
+		case event := <-events:
+			if event.channel == "bootstrap" {
+				continue
+			}
+			if event.err != nil {
+				return webRTCFailure("webrtc_channels", 0, "WebRTC channel closed or received invalid data")
+			}
+			switch event.channel {
+			case "api:1_open":
+				apiOpen = true
+			case "ws:/api/ws/webrtc/signaling_open":
+				signalingOpen = true
+			case "api:1", "ws:/api/ws/webrtc/signaling":
+				decoded, err := decodeWebRTCFrames(event.data)
+				if err != nil {
+					return webRTCFailure("webrtc_channels", 0, "invalid WebRTC data channel frame")
+				}
+				for _, frame := range decoded {
+					if frame.format == webRTCFormatBytes {
+						continue
+					}
+					var message struct {
+						ID         string `json:"id"`
+						StatusCode int    `json:"statusCode"`
+						Type       string `json:"type"`
+						MSID       string `json:"msid"`
+						Offer      string `json:"offer"`
+					}
+					if err := json.Unmarshal(frame.payload, &message); err != nil {
+						return webRTCFailure("webrtc_channels", 0, "invalid WebRTC data channel message")
+					}
+					if frame.kind == webRTCFrameHeader && event.channel == "api:1" {
+						headerID = message.ID
+						if headerID == requestID {
+							progress("connecting", "webrtc_livestream", message.StatusCode, 0)
+							if message.StatusCode != http.StatusOK {
+								c.invalidateWebRTCAuth(message.StatusCode)
+								return webRTCFailure("webrtc_livestream", message.StatusCode, "Protect rejected the WebRTC livestream")
+							}
+						}
+						if headerID == talkbackID {
+							progress("connecting", "webrtc_talkback", message.StatusCode, 0)
+							if message.StatusCode < 100 || message.StatusCode > 599 {
+								return webRTCFailure("webrtc_talkback", 0, "invalid WebRTC talkback response")
+							}
+							if message.StatusCode == http.StatusUnauthorized || message.StatusCode == http.StatusForbidden {
+								c.invalidateWebRTCAuth(message.StatusCode)
+								return webRTCFailure("webrtc_talkback", message.StatusCode, "Protect sign-in is required")
+							}
+							talkbackResponded = true
+						}
+					}
+					if frame.kind == webRTCFrameBody && event.channel == "api:1" && headerID == requestID && message.MSID != "" {
+						if len(message.MSID) > 256 {
+							return webRTCFailure("webrtc_livestream", 0, "invalid WebRTC stream identifier")
+						}
+						streamID = message.MSID
+					}
+					if frame.kind == webRTCFrameBody && event.channel == "ws:/api/ws/webrtc/signaling" && message.Type == "offer" {
+						if message.Offer == "" || pendingOffer != "" || answered {
+							return webRTCFailure("webrtc_offer", 0, "unexpected WebRTC media offer")
+						}
+						pendingOffer = message.Offer
+					}
+				}
+			}
+			if apiOpen && signalingOpen && !requested {
+				if err := sendWebRTCRequest(apiChannel, requestID, livePath); err != nil {
+					return webRTCFailure("webrtc_livestream", 0, "unable to request the WebRTC stream")
+				}
+				requested = true
+				stage = "webrtc_livestream"
+				progress("connecting", "webrtc_livestream", 0, 0)
+			}
+			if streamID != "" && pendingOffer != "" && !answered {
+				trackSender, err = answerWebRTCOffer(api, peer, signaling, track, streamID, pendingOffer)
+				if err != nil {
+					return webRTCFailure("webrtc_offer", 0, "unable to negotiate the selected WebRTC audio track")
+				}
+				answered = true
+				stage = "webrtc_offer"
+				progress("connecting", "webrtc_offer", 0, 0)
+			}
+			if answered && !talkbackRequested {
+				path := webRTCRequestPath("/proxy/protect/api/tcp/talkback", url.Values{
+					"camera": {deviceID}, "msId": {streamID}, "source": {"ucore"},
+				})
+				if err := sendWebRTCRequest(apiChannel, talkbackID, path); err != nil {
+					return webRTCFailure("webrtc_talkback", 0, "unable to request WebRTC talkback")
+				}
+				talkbackRequested = true
+				stage = "webrtc_talkback"
+				progress("connecting", "webrtc_talkback", 0, 0)
+			}
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return webRTCFailure("webrtc_audio", 0, "WebRTC audio binding timed out or was canceled")
+	case <-track.bound:
+	}
+	go func() {
+		buffer := make([]byte, 1500)
+		for {
+			if _, _, err := trackSender.Read(buffer); err != nil {
+				return
+			}
+		}
+	}()
+	progress("transport_ready", "webrtc_audio", 0, 0)
+	return sendWebRTCPackets(ctx, peer, track, frames, progress)
+}
+
+func waitWebRTCFlush(channel *webrtc.DataChannel) error {
+	deadline := time.NewTimer(500 * time.Millisecond)
+	defer deadline.Stop()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for channel.BufferedAmount() != 0 {
+		select {
+		case <-deadline.C:
+			return errors.New("WebRTC signaling cleanup timed out")
+		case <-ticker.C:
+		}
+	}
+	return nil
+}
+
+func (c *Client) invalidateWebRTCAuth(status int) {
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		c.mu.Lock()
+		c.loggedIn = false
+		c.mu.Unlock()
+	}
+}
+
+func sendWebRTCRequest(channel *webrtc.DataChannel, id, path string) error {
+	request := struct {
+		ID      string         `json:"id"`
+		Type    string         `json:"type"`
+		Path    string         `json:"path"`
+		Method  string         `json:"method"`
+		Headers map[string]int `json:"headers"`
+	}{id, "httpRequest", path, "GET", map[string]int{"content-length": 0}}
+	data, err := json.Marshal(request)
+	if err != nil {
+		return err
+	}
+	if err := sendWebRTCFrame(channel, webRTCFrameHeader, webRTCFormatJSON, data); err != nil {
+		return err
+	}
+	return sendWebRTCFrame(channel, webRTCFrameBody, webRTCFormatBytes, nil)
+}
+
+func sendWebRTCFrame(channel *webrtc.DataChannel, kind, format byte, data []byte) error {
+	frame, err := encodeWebRTCFrame(kind, format, data)
+	if err != nil {
+		return err
+	}
+	return channel.Send(frame)
+}
+
+func sendWebRTCSignal(channel *webrtc.DataChannel, body any) error {
+	if err := sendWebRTCFrame(channel, webRTCFrameHeader, webRTCFormatJSON, []byte(`{"type":"message"}`)); err != nil {
+		return err
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	return sendWebRTCFrame(channel, webRTCFrameBody, webRTCFormatText, data)
+}
+
+func answerWebRTCOffer(api *webrtc.API, peer *webrtc.PeerConnection, signaling *webrtc.DataChannel,
+	track *webRTCTrack, streamID, offer string,
+) (*webrtc.RTPSender, error) {
+	var description sdp.SessionDescription
+	if err := description.Unmarshal([]byte(offer)); err != nil {
+		return nil, err
+	}
+	mid := ""
+	for _, section := range description.MediaDescriptions {
+		if section.MediaName.Media != "audio" {
+			continue
+		}
+		var sectionMID string
+		matches := false
+		for _, attribute := range section.Attributes {
+			if attribute.Key == "mid" {
+				sectionMID = attribute.Value
+			}
+			if attribute.Key == "msid" && webRTCTrackMatches(streamID, attribute.Value) {
+				matches = true
+			}
+		}
+		if matches {
+			if mid != "" || sectionMID == "" {
+				return nil, errors.New("ambiguous WebRTC audio track")
+			}
+			mid = sectionMID
+		}
+	}
+	if mid == "" {
+		return nil, errors.New("WebRTC offer does not contain the selected audio track")
+	}
+	if err := peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
+		return nil, err
+	}
+	var selected *webrtc.RTPTransceiver
+	for _, transceiver := range peer.GetTransceivers() {
+		if transceiver.Mid() == mid && transceiver.Kind() == webrtc.RTPCodecTypeAudio {
+			selected = transceiver
+			break
+		}
+	}
+	if selected == nil || selected.Sender() != nil {
+		return nil, errors.New("WebRTC audio sender is unavailable")
+	}
+	sender, err := api.NewRTPSender(track, peer.SCTP().Transport())
+	if err != nil {
+		return nil, err
+	}
+	if err := selected.SetSender(sender, track); err != nil {
+		sender.Stop()
+		return nil, err
+	}
+	answer, err := peer.CreateAnswer(nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := peer.SetLocalDescription(answer); err != nil {
+		return nil, err
+	}
+	if err := sendWebRTCSignal(signaling, answer); err != nil {
+		return nil, err
+	}
+	return sender, nil
+}
+
+func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *webRTCTrack, frames [][]byte,
+	progress func(string, string, int, int),
+) error {
+	start := time.Now()
+	var drift time.Duration
+	var lastWrite time.Time
+	for i, frame := range frames {
+		deadline := start.Add(time.Duration(i) * audio.OpusFrameDuration)
+		if !lastWrite.IsZero() && deadline.Before(lastWrite.Add(audio.OpusFrameDuration)) {
+			shift := lastWrite.Add(audio.OpusFrameDuration).Sub(deadline)
+			start, deadline, drift = start.Add(shift), deadline.Add(shift), drift+shift
+		}
+		if err := waitUntil(ctx, deadline); err != nil {
+			return err
+		}
+		if late := time.Since(deadline); late > audio.OpusFrameDuration {
+			if late > 250*time.Millisecond {
+				return errors.New("WebRTC audio test stopped after a scheduling hitch")
+			}
+			start, drift = start.Add(late), drift+late
+		}
+		if drift > maxOpusSchedulingDrift {
+			return errors.New("WebRTC audio test stopped after excessive scheduling drift")
+		}
+		if peer.ConnectionState() != webrtc.PeerConnectionStateConnected {
+			return errors.New("WebRTC audio peer disconnected")
+		}
+		if err := track.WriteSample(media.Sample{Data: frame, Duration: audio.OpusFrameDuration}); err != nil {
+			return errors.New("WebRTC audio transmission interrupted")
+		}
+		lastWrite = time.Now()
+		progress("sending", "", 0, i+1)
+	}
+	progress("draining", "", 0, len(frames))
+	return waitUntil(ctx, lastWrite.Add(300*time.Millisecond))
+}

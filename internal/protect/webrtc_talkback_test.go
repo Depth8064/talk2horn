@@ -1,0 +1,334 @@
+package protect
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Depth8064/talk2horn/internal/audio"
+	"github.com/Depth8064/talk2horn/internal/config"
+	"github.com/coder/websocket"
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
+)
+
+func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
+	if testing.Short() {
+		t.Skip("WebRTC integration requires local UDP and real-time pacing")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	packets := make(chan struct{}, 10)
+	removed := make(chan struct{}, 1)
+	serverErrors := make(chan error, 10)
+	fail := func(err error) {
+		select {
+		case serverErrors <- err:
+		default:
+		}
+	}
+	settings := webrtc.SettingEngine{}
+	settings.SetIncludeLoopbackCandidate(true)
+	settings.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	peer, err := webrtc.NewAPI(webrtc.WithSettingEngine(settings)).NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	peer.OnTrack(func(track *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		go func() {
+			for {
+				if _, _, err := track.ReadRTP(); err != nil {
+					return
+				}
+				select {
+				case packets <- struct{}{}:
+				default:
+				}
+			}
+		}()
+	})
+	var mu sync.Mutex
+	var signaling *webrtc.DataChannel
+	peer.OnDataChannel(func(channel *webrtc.DataChannel) {
+		switch channel.Label() {
+		case "ws:/api/ws/webrtc/signaling":
+			mu.Lock()
+			signaling = channel
+			mu.Unlock()
+			channel.OnMessage(func(msg webrtc.DataChannelMessage) {
+				framed, err := decodeWebRTCFrames(msg.Data)
+				if err != nil {
+					fail(err)
+					return
+				}
+				for _, frame := range framed {
+					if frame.kind != webRTCFrameBody {
+						continue
+					}
+					var message struct {
+						Type string `json:"type"`
+						MSID string `json:"msid"`
+					}
+					if json.Unmarshal(frame.payload, &message) == nil && message.Type == "remove" && message.MSID == "stream-id" {
+						removed <- struct{}{}
+						continue
+					}
+					var answer webrtc.SessionDescription
+					if json.Unmarshal(frame.payload, &answer) == nil && answer.Type == webrtc.SDPTypeAnswer {
+						if err := peer.SetRemoteDescription(answer); err != nil {
+							fail(err)
+						}
+					}
+				}
+			})
+		case "api:1":
+			channel.OnMessage(func(msg webrtc.DataChannelMessage) {
+				framed, err := decodeWebRTCFrames(msg.Data)
+				if err != nil {
+					fail(err)
+					return
+				}
+				for _, frame := range framed {
+					if frame.kind != webRTCFrameHeader || frame.format != webRTCFormatJSON {
+						continue
+					}
+					var request struct {
+						ID   string `json:"id"`
+						Path string `json:"path"`
+					}
+					if json.Unmarshal(frame.payload, &request) != nil {
+						fail(errors.New("invalid request"))
+						return
+					}
+					status := 200
+					if strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/talkback?") {
+						status = 500
+					}
+					header, _ := json.Marshal(struct {
+						ID     string `json:"id"`
+						Status int    `json:"statusCode"`
+					}{request.ID, status})
+					headerFrame, _ := encodeWebRTCFrame(webRTCFrameHeader, webRTCFormatJSON, header)
+					if status == 500 {
+						if err := channel.Send(headerFrame); err != nil {
+							fail(err)
+						}
+						continue
+					}
+					bodyFrame, _ := encodeWebRTCFrame(webRTCFrameBody, webRTCFormatJSON, []byte(`{"msid":"stream-id"}`))
+					if err := channel.Send(append(headerFrame, bodyFrame...)); err != nil {
+						fail(err)
+						return
+					}
+					remoteTrack, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
+						MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
+					}, "server-track", "stream-id")
+					if err != nil {
+						fail(err)
+						return
+					}
+					if _, err := peer.AddTrack(remoteTrack); err != nil {
+						fail(err)
+						return
+					}
+					offer, err := peer.CreateOffer(nil)
+					if err != nil {
+						fail(err)
+						return
+					}
+					if err := peer.SetLocalDescription(offer); err != nil {
+						fail(err)
+						return
+					}
+					mu.Lock()
+					dc := signaling
+					mu.Unlock()
+					if dc == nil {
+						fail(errors.New("missing signaling channel"))
+						return
+					}
+					payload, _ := json.Marshal(struct {
+						Type  string `json:"type"`
+						Offer string `json:"offer"`
+					}{"offer", offer.SDP})
+					first, _ := encodeWebRTCFrame(webRTCFrameHeader, webRTCFormatJSON, []byte(`{"type":"message"}`))
+					second, _ := encodeWebRTCFrame(webRTCFrameBody, webRTCFormatText, payload)
+					if err := dc.Send(append(first, second...)); err != nil {
+						fail(err)
+					}
+				}
+			})
+		}
+	})
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/auth/login":
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "test-cookie", Path: "/"})
+		case "/api/ws/webrtc/local":
+			socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				fail(err)
+				return
+			}
+			defer socket.CloseNow()
+			_, raw, err := socket.Read(ctx)
+			if err != nil {
+				fail(err)
+				return
+			}
+			var offer struct {
+				Offer string `json:"offer"`
+			}
+			if json.Unmarshal(raw, &offer) != nil {
+				fail(errors.New("invalid bootstrap"))
+				return
+			}
+			if err := peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer.Offer}); err != nil {
+				fail(err)
+				return
+			}
+			answer, err := peer.CreateAnswer(nil)
+			if err != nil {
+				fail(err)
+				return
+			}
+			gathered := webrtc.GatheringCompletePromise(peer)
+			if err := peer.SetLocalDescription(answer); err != nil {
+				fail(err)
+				return
+			}
+			<-gathered
+			if err := writeWebRTCJSON(ctx, socket, struct {
+				Event  string `json:"event"`
+				Answer string `json:"answer"`
+			}{"answer", peer.LocalDescription().SDP}); err != nil {
+				fail(err)
+				return
+			}
+			_, _, _ = socket.Read(ctx)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer console.Close()
+	client, err := NewClient(config.Protect{Host: console.URL, Username: "user", Password: "password", InsecureTLS: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if err := client.SignIn(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	frames, err := audio.OpusTone(ctx, audio.ToneOptions{LevelPercent: 1, DurationSeconds: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status int
+	err = client.TestWebRTCTone(ctx, "device", frames[:3], func(progress ToneProgress) {
+		if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
+			status = progress.HTTPStatus
+		}
+	})
+	select {
+	case serverErr := <-serverErrors:
+		t.Fatal(serverErr)
+	default:
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != 500 {
+		t.Fatalf("talkback response not reported: %d", status)
+	}
+	select {
+	case <-packets:
+	case <-ctx.Done():
+		t.Fatal("no WebRTC RTP packets reached the test peer")
+	}
+	select {
+	case <-removed:
+	case <-ctx.Done():
+		t.Fatal("WebRTC stream was not removed")
+	}
+}
+
+func TestWebRTCBootstrapAuthAndCancellation(t *testing.T) {
+	for _, unauthorized := range []bool{true, false} {
+		t.Run(map[bool]string{true: "unauthorized", false: "canceled"}[unauthorized], func(t *testing.T) {
+			opened := make(chan struct{})
+			console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/auth/login" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "test-cookie", Path: "/"})
+					return
+				}
+				if r.URL.Path != "/api/ws/webrtc/local" {
+					http.NotFound(w, r)
+					return
+				}
+				if unauthorized {
+					http.Error(w, "private response", http.StatusUnauthorized)
+					return
+				}
+				socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+				if err != nil {
+					return
+				}
+				defer socket.CloseNow()
+				close(opened)
+				for {
+					if _, _, err := socket.Read(r.Context()); err != nil {
+						return
+					}
+				}
+			}))
+			defer console.Close()
+			client, err := NewClient(config.Protect{Host: console.URL, Username: "user", Password: "password", InsecureTLS: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.SignIn(context.Background(), ""); err != nil {
+				t.Fatal(err)
+			}
+			frames, err := audio.OpusTone(context.Background(), audio.ToneOptions{LevelPercent: 1, DurationSeconds: 1})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- client.TestWebRTCTone(ctx, "device", frames[:1], nil) }()
+			if !unauthorized {
+				select {
+				case <-opened:
+					cancel()
+				case <-ctx.Done():
+					t.Fatal("bootstrap did not open")
+				}
+			}
+			select {
+			case err := <-result:
+				var setup *TalkbackSetupError
+				if !errors.As(err, &setup) {
+					t.Fatalf("expected setup failure, got %v", err)
+				}
+				if unauthorized && (setup.Stage != "webrtc_bootstrap" || setup.HTTPStatus != 401 || client.Authenticated()) {
+					t.Fatalf("authentication loss not preserved: %+v", setup)
+				}
+				if !unauthorized && (ctx.Err() != context.Canceled || !client.Authenticated()) {
+					t.Fatalf("cancellation invalidated authentication: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("WebRTC did not stop")
+			}
+		})
+	}
+}

@@ -67,16 +67,17 @@ Speaker mode is read-only cached inventory metadata, not changed by tests.</p>
 upstream security review; Dependabot does not manage these source pins. Image
 scanning does not prove vulnerability coverage of custom statically linked C
 components. Retain the bundled FFmpeg source/build recipe and musl notices when
-redistributing. Native release archives include the WebSocket, go-opus and SIMD
+redistributing. Native release archives include the WebSocket, go-opus, SIMD and WebRTC
 license notices.</p>
-<p>The explicit five-case diagnostic matrix shares the single-horn reservation
+<p>The explicit six-case diagnostic matrix shares the single-horn reservation
 and Stop control. It encodes all one-second AAC and Opus tones before streaming,
-then compares 64/48 kbps AAC over WebSocket before 24/48/64 kbps direct Opus/RTP.
-It does not implement WebRTC. The normal test remains 64 kbps AAC
+then tries Opus/WebRTC, 64/48 kbps AAC over WebSocket and 24/48/64 kbps direct
+Opus/RTP. WebRTC uses only resolved console addresses and no external STUN.
+It is a hardware-unverified experiment. The normal test remains 64 kbps AAC
 with immediate startup. Matrix JSON is cached in memory and available through
 authenticated <code>GET /protect/matrix-report</code>; download does not rerun
 tests. Fixtures exercise unique cases, safe report fields, authentication loss,
-RTP transmission and cancellation without contacting real hardware. The Opus
+RTP and WebRTC transmission and cancellation without contacting real hardware. The Opus
 negotiation may leave the horn's talkback format selected as Opus, with no
 automatic restore. Completed batch/transport states never establish audible
 playback.</p>

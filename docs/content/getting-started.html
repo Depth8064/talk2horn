@@ -131,20 +131,22 @@ interval, not a device-ready acknowledgement. Start low and increase gradually: 
 digital level does not determine physical loudness. Saved volume and alarms are not
 changed. Camera playback is not offered.</p>
 <h3>One-button diagnostic matrix</h3>
-<p>Expand <strong>Five-case AAC and Opus diagnostic matrix</strong> on the selected horn,
-choose a low digital level (default 1%), confirm up to five sound tests, and
+<p>Expand <strong>Six-case AAC and Opus diagnostic matrix</strong> on the selected horn,
+choose a low digital level (default 1%), confirm up to six sound tests, and
 select <strong>Run diagnostic matrix</strong>. Each case uses a one-second tone
-at 24 kHz mono. It compares AAC over WebSocket at 64 and 48 kbps, with no
+at 24 kHz mono. It first tries Opus/WebRTC at 48 kbps, then compares AAC over WebSocket at 64 and 48 kbps, with no
 preload or delay, followed by direct Opus/RTP at 24, 48 and 64 kbps target
 bitrates (constrained variable bitrate). There is a one-second pause between cases.
 The whole batch has a 50-second limit; lost authentication stops later cases.
 Each Opus/RTP case sends 20 ms packets with a 48 kHz RTP clock. Separately acknowledge that Protect may leave
 the horn's talkback format selected as Opus; no automatic restore is attempted.
-This direct RTP test is not WebRTC/DataChannel support and does not establish
-general Opus speech support. No case is retried.</p>
+Direct RTP is not WebRTC; neither experiment establishes general Opus speech
+support or horn compatibility. The WebRTC case contacts only the configured
+console and uses no external STUN. Its report retains a talkback HTTP error even
+if audio is sent over an independently negotiated track. No case is retried.</p>
 <p><strong>Stop test tone</strong> also stops the whole matrix. When it finishes,
 use <strong>Copy matrix report</strong>, <strong>Download matrix report</strong>
-or expand <strong>View report for copying</strong>. The JSON includes five
+or expand <strong>View report for copying</strong>. The JSON includes six
 case entries (including skipped cases), firmware/capabilities, a descriptor
 check, encoding times, observed authorization statuses, connection/write
 timings, AAC frame and Opus packet counts, and close statuses. Null means

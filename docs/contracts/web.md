@@ -332,6 +332,9 @@ remaining cases on lost authentication or cancellation.
 
 ### WEB-011: Mixed Transport and Bitrate Matrix
 
+Historical decision and acceptance cases; superseded by WEB-012 for the active
+matrix case selection and count.
+
 Replace the active nine-case batch with five distinct, sequential tests on
 the same explicitly selected horn. First send AAC/WebSocket at 64 and 48 kbps
 with no preload and no initial delay. Then send direct Opus/RTP at 24, 48 and
@@ -363,6 +366,38 @@ configurations were attempted or succeeded.
 - Progress and the ordinary form show the updated total and identify direct
   Opus packets without claiming WebRTC or audible playback.
 
+### WEB-012: WebRTC Matrix Experiment
+
+Add one explicitly confirmed Opus/WebRTC case before the five WEB-011 cases,
+preserving their relative order and settings. Reuse the pre-encoded 48 kbps
+Opus tone, the sound and possible format-change acknowledgements, one-second
+pauses, 50-second batch deadline, cancellation, authentication and report
+redaction rules. Bound the WebRTC case to 20 seconds. Do not retry it.
+
+Use the signed-in console session to bootstrap a WebRTC peer, then negotiate
+the selected horn's audio stream over the Protect data channels. Do not use
+external STUN servers; accept remote ICE addresses only when they resolve from
+the configured console. Report negotiation stages and observed bootstrap,
+livestream and talkback HTTP statuses, without SDP, ICE candidates, session
+identifiers, remote bodies or addresses. A 401/403 ends the remaining batch.
+The owner's native capture produced audible playback despite a talkback 500;
+therefore report a non-authentication talkback error while allowing the already
+negotiated and bound audio track to be tested. Do not treat that status or
+local writes as proof of physical playback.
+
+#### Acceptance Cases
+
+- The six-case report starts with Opus/WebRTC, then preserves the five WEB-011
+  cases. Failed setup does not masquerade as transmission; authentication loss,
+  Stop and deadline explicitly skip later cases.
+- A simulated WebRTC peer receives Opus packets after real offer/answer and
+  data-channel negotiation. HTTP 500 is retained in the report and does not
+  by itself suppress an independently negotiated audio test.
+- Candidate addresses are restricted to the configured console, no external
+  STUN is used, and exported diagnostics exclude signaling or network secrets.
+- Stop and timeout terminate the peer; cleanup attempts to remove the stream.
+  Reports and progress describe local writes rather than audible playback.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -371,6 +406,7 @@ configuration. Consumed by future zone/audio/SIP setup; those contracts do not
 exist yet.
 WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
 WEB-011 supersedes WEB-010's active case selection; WEB-007 is unchanged.
+WEB-012 extends WEB-011's active matrix; WEB-007 is unchanged.
 
 ## Acceptance Cases
 
@@ -491,6 +527,10 @@ direct Opus/RTP bitrates, while investigating actual WebRTC separately.
 This changes the active matrix selection, not the historical WEB-009/010
 decisions; WebRTC support and physical playback remain unverified.
 
+Owner decision recorded 2026-12-09: add an actual WebRTC experiment to the
+matrix for simple testing and copying results. This approves a bounded
+diagnostic, not a claim of horn compatibility or audible playback.
+
 Explicit owner choices: web UI from the start, not CLI-first; built-in single
 administrator login; environment/.env bootstrap with forced first replacement.
 Docker-first FFmpeg packaging was separately chosen for later audio work.
@@ -597,6 +637,13 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-012, 2026-12-09 on Windows amd64: `go test -race .\internal\protect
+-run TestWebRTC -count=5` passed with a simulated peer receiving Opus and
+stream removal; `make check`, `make check-security`, and `make docs` passed.
+An earlier concurrent `make check` run failed the existing audio scheduling
+drift test; the isolated rerun passed. Local container validation was blocked
+by an unavailable Docker engine. Actual AI Horn WebRTC playback is unverified.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection
