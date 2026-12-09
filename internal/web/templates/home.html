@@ -116,15 +116,17 @@
         <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
       <details>
-        <summary>Eight-case AAC diagnostic matrix</summary>
-        <p>One confirmed batch: 48/64 kbps, startup buffer off/on, and immediate/400 ms delayed sending. Each case uses a one-second tone, the same 24 kHz mono format, and a one-second pause between cases. The initial wait is an experiment, not the normal test behavior. Stop cancels the entire batch; the overall limit is 50 seconds. Lost authentication stops remaining cases.</p>
+        <summary>Nine-case AAC and Opus diagnostic matrix</summary>
+        <p>One confirmed batch runs the eight AAC WebSocket configurations first: 48/64 kbps, startup buffer off/on, and immediate/400 ms delayed sending. It then runs one 48 kbps Opus/RTP case using 24 kHz mono audio in 20 ms packets and a 48 kHz RTP clock. Each case uses a one-second tone with leading/trailing silence and a one-second pause. The delay is an experiment, not the normal test behavior. Stop cancels the entire batch; the overall limit is 50 seconds. Lost authentication stops remaining cases.</p>
+        <p class="warning">Protect may leave the horn's talkback format selected as Opus after negotiation. This diagnostic does not automatically restore AAC or any prior format.</p>
         <form action="/protect/test-matrix" method="post" hx-post="/protect/test-matrix" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting $.MatrixActive (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
           <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
           <input type="hidden" name="device_id" value="{{.ID}}">
           {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
           <label>Matrix tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
-          <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I authorize up to eight sound tests on {{.DisplayName}} and have checked the horn volume and area.</label>
+          <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I authorize up to nine sound tests on {{.DisplayName}} and have checked the horn volume and area.</label>
+          <label class="checkbox"><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus test may leave the horn's talkback format set to Opus; no automatic restore will be attempted.</label>
           <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Run diagnostic matrix</button>
         </form>
       </details>

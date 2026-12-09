@@ -21,7 +21,7 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-    files: [LICENSE, LICENSE.websocket, README.md, internal/web/static/LICENSE.htmx]
+    files: [LICENSE, LICENSE.websocket, LICENSE.go-opus, LICENSE.simd, README.md, internal/web/static/LICENSE.htmx]
 checksum:
   name_template: checksums.txt
 changelog:

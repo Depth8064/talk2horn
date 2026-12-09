@@ -284,12 +284,56 @@ and response bodies. Use escaped report rendering, visible copy/download
 errors and an ordinary form/download path without JavaScript. Do not advertise
 an unimplemented Opus/WebRTC configuration as a matrix case.
 
+### WEB-010: Explicit Opus/RTP Matrix Extension
+
+Extend the active WEB-009 batch by appending one direct Opus/RTP case after all
+eight AAC WebSocket cases. Preserve the AAC case order and settings. Require
+both WEB-009's sound authorization and a distinct explicit acknowledgement that
+Protect may leave the horn's talkback format selected as Opus. Do not attempt
+an automatic format restore; its safe endpoint and prior-format semantics are
+unverified. No retry or additional endpoint probing is allowed.
+
+Pre-encode the single Opus tone before any audio stream is opened. Use 24 kHz
+mono Opus at 48 kbps, 20 ms packets and a 48 kHz RTP timestamp clock. Negotiate
+once through the documented-in-code Protect talkback endpoint and send
+individual RTP/UDP packets to the returned destination only when its address
+matches the selected horn's cached discovered IP. Pace at 20 ms, bound each
+write and the full operation, and cancel with the existing Stop control. The
+case is a direct RTP experiment, not WebRTC or DataChannel support.
+
+Extend the versioned sanitized report with the codec/transport, Opus encoding
+duration, RTP clock, packet duration/count, endpoint HTTP status, local
+transport-ready timing, first/last write timing and interval bounds. Do not
+export the negotiated address, port, endpoint body, device identifiers or
+arbitrary remote messages. Local UDP writes and socket readiness do not prove
+remote receipt or audible playback. Keep explicit skipped reasons and stop
+remaining cases on lost authentication or cancellation.
+
+#### Acceptance Cases
+
+- The Opus case is ninth and runs only after all eight AAC cases; AAC case
+  settings and order remain unchanged.
+- Missing Opus acknowledgement or sound authorization opens no audio stream.
+  The report explains the possible persistent codec selection and that no
+  restore is attempted.
+- Opus is encoded before the first AAC stream opens. The case makes one
+  negotiation request, requires a valid returned RTP destination on the
+  selected discovered horn IP, and sends paced 20 ms RTP/UDP packets with
+  bounded writes and cancellation.
+- Endpoint failures, auth loss and cancellation are explicit in the report;
+  no later case runs after auth loss or cancellation. No destination address,
+  port, arbitrary endpoint response or credential is exported.
+- Progress identifies Opus packets separately from AAC frames. Reports
+  distinguish local transport readiness and writes from horn acknowledgement
+  or physical playback. The ordinary form remains usable without JavaScript.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
 Depends on the private, firmware-dependent Protect API and operator network/TLS
 configuration. Consumed by future zone/audio/SIP setup; those contracts do not
 exist yet.
+WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
 
 ## Acceptance Cases
 
@@ -376,11 +420,12 @@ exist yet.
   available without JavaScript.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
 - Matrix rejects unconfirmed, stale or ineligible requests and overlaps without
-  opening audio. Its report contains all eight unique configurations and safe
-  metadata/timings, never secrets or device identifiers. Failed cases preserve
-  observed statuses; lost authentication skips the remainder without refresh.
-  Stop during preparation prevents every audio case and releases the reservation.
-  Download reads the cached report without any new Protect requests.
+  opening audio. Its report contains eight unique AAC configurations followed
+  by the separately acknowledged Opus/RTP case and safe metadata/timings, never
+  secrets or device identifiers. Failed cases preserve observed statuses; lost
+  authentication skips the remainder without refresh. Stop during preparation
+  prevents every audio case and releases the reservation. Download reads the
+  cached report without any new Protect requests.
 - Malformed/truncated UDP fields cannot cause a panic; duplicate IP replies do
   not create repeated candidates. Socket errors and overlapping searches are visible.
 - Searching does not clear unsaved credentials in the enhanced form; selecting a
@@ -396,6 +441,13 @@ on lost authentication. This explicitly permits the delayed-start comparison
 for WEB-009 only; WEB-007's immediate-start default remains unchanged.
 No playback success, WebRTC signaling compatibility, guessed endpoint probes,
 automatic retries or device-setting changes are approved or verified.
+
+Owner decision: append one direct Opus/RTP tone experiment to the matrix after
+the unchanged AAC cases, with separate acknowledgement of the possible
+persistent talkback-format change. Do not attempt automatic restoration. This
+approves a diagnostic experiment only; it does not establish audible playback,
+general Opus speech support, WebRTC/DataChannel compatibility or format
+restoration semantics.
 
 Explicit owner choices: web UI from the start, not CLI-first; built-in single
 administrator login; environment/.env bootstrap with forced first replacement.

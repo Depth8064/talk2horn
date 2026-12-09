@@ -29,6 +29,9 @@ under <code>/usr/share/musl</code>. These third-party sources are not the
 application source.</p>
 <p>FFmpeg and its codec libraries retain their upstream licenses; the Go
 application invokes FFmpeg as a separate process rather than linking it.
+The Opus diagnostic encoder is pure Go; its go-opus and SIMD dependency notices
+are included in release archives and under <code>/usr/share/doc/talk2horn</code>
+in the container.
 The minimal FFmpeg build disables GPL/nonfree components, network protocols and
 unneeded codecs; FFmpeg remains LGPL-2.1-or-later, not MIT. Preserve bundled
 sources and notices when redistributing. The official FFmpeg 9.1 source archive

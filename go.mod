@@ -4,8 +4,12 @@ go 1.27.4
 
 require (
 	github.com/coder/websocket v1.8.15
+	github.com/tphakala/go-opus v1.4.0
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.63.0
 )
 
-require golang.org/x/sys v0.50.0 // indirect
+require (
+	github.com/tphakala/simd v1.14.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+)

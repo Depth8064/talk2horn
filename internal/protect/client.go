@@ -188,7 +188,11 @@ func (c *Client) login(ctx context.Context, code string) error {
 }
 
 func (c *Client) request(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
-	endpoint := c.base.ResolveReference(&url.URL{Path: path})
+	return c.requestWithQuery(ctx, method, path, nil, body)
+}
+
+func (c *Client) requestWithQuery(ctx context.Context, method, path string, query url.Values, body []byte) (*http.Response, error) {
+	endpoint := c.base.ResolveReference(&url.URL{Path: path, RawQuery: query.Encode()})
 	request, err := http.NewRequestWithContext(ctx, method, endpoint.String(), bytes.NewReader(body))
 	if err != nil {
 		return nil, errors.New("unable to create Protect request")

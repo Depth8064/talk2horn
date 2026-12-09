@@ -113,6 +113,7 @@ type server struct {
 	toneAttempts         uint64
 	encodeTone           func(context.Context, audio.ToneOptions) ([][]byte, error)
 	encodeMatrixTone     func(context.Context, audio.ToneOptions, int) ([][]byte, error)
+	encodeMatrixOpus     func(context.Context, audio.ToneOptions) ([][]byte, error)
 	matrixDeviceID       string
 	matrixJSON           string
 }
@@ -122,6 +123,8 @@ type toneSession struct {
 	attempt       uint64
 	authMode      string
 	deviceID      string
+	deviceHost    string
+	codec         string
 	cancel        context.CancelFunc
 	stopped       bool
 	done          chan struct{}
@@ -169,6 +172,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 		discoverySlots:   make(chan struct{}, 1),
 		encodeTone:       audio.Tone,
 		encodeMatrixTone: audio.ToneAtBitrate,
+		encodeMatrixOpus: audio.OpusTone,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)
@@ -742,6 +746,7 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 	status := struct {
 		Phase       string `json:"phase"`
 		DeviceID    string `json:"device_id,omitempty"`
+		Codec       string `json:"codec,omitempty"`
 		FramesSent  int    `json:"frames_sent"`
 		TotalFrames int    `json:"total_frames"`
 		Duration    int    `json:"duration"`
@@ -755,6 +760,7 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 	if operation := s.tone; operation != nil {
 		status.Phase = operation.phase
 		status.DeviceID = operation.deviceID
+		status.Codec = operation.codec
 		status.FramesSent = operation.framesSent
 		status.TotalFrames = operation.totalFrames
 		status.Duration = operation.duration
