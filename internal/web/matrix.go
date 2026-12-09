@@ -44,6 +44,7 @@ type matrixCase struct {
 	WebRTCCleanupError bool                                `json:"webrtc_cleanup_failed,omitempty"`
 	WebRTCConnect      *protect.WebRTCBootstrapDiagnostics `json:"webrtc_connect,omitempty"`
 	WebRTCOfferFailure string                              `json:"webrtc_offer_failure,omitempty"`
+	WebRTCChannels     *protect.WebRTCChannelDiagnostics   `json:"webrtc_channels,omitempty"`
 	CloseStatus        *int                                `json:"close_status"`
 	LastPhase          string                              `json:"last_phase"`
 	MinWriteIntervalMS *int64                              `json:"min_write_interval_ms"`
@@ -161,7 +162,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	report := matrixDiagnostics{
-		ReportVersion: 7, CapturedAt: time.Now().UTC(), Outcome: "completed",
+		ReportVersion: 8, CapturedAt: time.Now().UTC(), Outcome: "completed",
 		Note:  "Six distinct configurations, not retries: Opus/WebRTC first, two AAC WebSocket bitrates, then three direct Opus RTP target bitrates using constrained variable bitrate. Direct Opus/RTP is not WebRTC. WebRTC uses only the configured console's resolved addresses and no external STUN service. A non-authentication WebRTC talkback HTTP error is reported but does not stop transmission over an independently negotiated audio track; native playback was observed despite HTTP 500. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
 		Level: level, Duration: 1, SampleRate: audio.SampleRate, Channels: 1,
 		RTPClockRate: audio.OpusClockRate,
@@ -427,6 +428,9 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 					result.WebRTCStage = setup.Stage
 					if setup.Stage == "webrtc_offer" {
 						result.WebRTCOfferFailure = setup.ReasonCode
+					}
+					if setup.Stage == "webrtc_channels" {
+						result.WebRTCChannels = setup.WebRTCChannels
 					}
 				}
 				switch setup.Stage {

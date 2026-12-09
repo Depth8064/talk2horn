@@ -174,6 +174,25 @@ func matrixForm() url.Values {
 		"confirm_opus": {"yes"}, "tone_level": {"1"}}
 }
 
+func TestMatrixChannelDiagnosticsReport(t *testing.T) {
+	result := matrixCase{WebRTCChannels: &protect.WebRTCChannelDiagnostics{
+		Failure: "invalid_frame", Channel: "api", MessageFormat: "raw_json",
+		StreamIDReceived: true, OfferReceived: true, AnswerQueued: false, TalkbackRequested: false,
+	}}
+	data, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]json.RawMessage
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"failure":"invalid_frame","channel":"api","message_format":"raw_json","stream_id_received":true,"offer_received":true,"answer_queued":false,"talkback_requested":false}`
+	if string(decoded["webrtc_channels"]) != want {
+		t.Fatalf("unexpected channel diagnostics: %s", decoded["webrtc_channels"])
+	}
+}
+
 func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 	for _, failToken := range []int32{-1, 0, 2} {
 		t.Run(strconv.Itoa(int(failToken)), func(t *testing.T) {
@@ -183,7 +202,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 7 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 8 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
 			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {

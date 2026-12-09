@@ -22,14 +22,14 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if testing.Short() {
 		t.Skip("WebRTC integration requires local UDP and real-time pacing")
 	}
-	for _, mismatched := range []bool{false, true} {
-		t.Run(map[bool]string{false: "matching_track", true: "unrelated_track"}[mismatched], func(t *testing.T) {
-			testWebRTCToneNegotiation(t, mismatched)
+	for _, mode := range []string{"matching_track", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
+		t.Run(mode, func(t *testing.T) {
+			testWebRTCToneNegotiation(t, mode)
 		})
 	}
 }
 
-func testWebRTCToneNegotiation(t *testing.T, mismatched bool) {
+func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -136,8 +136,31 @@ func testWebRTCToneNegotiation(t *testing.T, mismatched bool) {
 						fail(err)
 						return
 					}
+					switch mode {
+					case "raw_json":
+						err = channel.Send([]byte(`{"error":"private-error"}`))
+					case "invalid_json", "invalid_fields":
+						payload := []byte(`private-invalid-json`)
+						if mode == "invalid_fields" {
+							payload = []byte(`{"id":123,"message":"private-error"}`)
+						}
+						var frame []byte
+						frame, err = encodeWebRTCFrame(webRTCFrameBody, webRTCFormatJSON, payload)
+						if err == nil {
+							err = channel.Send(frame)
+						}
+					case "string_message":
+						err = channel.SendText("private-error")
+					}
+					if err != nil {
+						fail(err)
+						return
+					}
+					if mode != "matching_track" && mode != "unrelated_track" {
+						return
+					}
 					streamID := "audio-stream.stream-id"
-					if mismatched {
+					if mode == "unrelated_track" {
 						streamID = "audio-stream.private-other"
 					}
 					remoteTrack, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
@@ -287,7 +310,7 @@ func testWebRTCToneNegotiation(t *testing.T, mismatched bool) {
 		t.Fatal(serverErr)
 	default:
 	}
-	if mismatched {
+	if mode == "unrelated_track" {
 		var setup *TalkbackSetupError
 		if !errors.As(err, &setup) || setup.Stage != "webrtc_offer" || setup.ReasonCode != "track_not_found" ||
 			strings.Contains(err.Error(), "private-other") {
@@ -297,6 +320,31 @@ func testWebRTCToneNegotiation(t *testing.T, mismatched bool) {
 		case <-removed:
 		case <-ctx.Done():
 			t.Fatal("WebRTC stream was not removed after offer failure")
+		}
+		return
+	}
+	if mode != "matching_track" {
+		var setup *TalkbackSetupError
+		if !errors.As(err, &setup) || setup.Stage != "webrtc_channels" || setup.WebRTCChannels == nil {
+			t.Fatalf("missing channel diagnostics: %v", err)
+		}
+		want := map[string]WebRTCChannelDiagnostics{
+			"raw_json":       {Failure: "invalid_frame", Channel: "api", MessageFormat: "raw_json", StreamIDReceived: true},
+			"invalid_json":   {Failure: "invalid_json", Channel: "api", MessageFormat: "framed", StreamIDReceived: true},
+			"invalid_fields": {Failure: "invalid_message_fields", Channel: "api", MessageFormat: "framed", StreamIDReceived: true},
+			"string_message": {Failure: "string_message", Channel: "api", StreamIDReceived: true},
+		}[mode]
+		if *setup.WebRTCChannels != want || status != 0 {
+			t.Fatalf("unexpected channel diagnostics: %+v", setup.WebRTCChannels)
+		}
+		encoded, err := json.Marshal(setup.WebRTCChannels)
+		if err != nil || strings.Contains(string(encoded), "private") || strings.Contains(string(encoded), "stream-id") {
+			t.Fatalf("channel diagnostics exposed remote data: %s", encoded)
+		}
+		select {
+		case <-removed:
+		case <-ctx.Done():
+			t.Fatal("WebRTC stream was not removed after channel failure")
 		}
 		return
 	}
