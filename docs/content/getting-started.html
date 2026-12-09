@@ -151,7 +151,8 @@ case entries (including skipped cases), firmware/capabilities, a descriptor
 check, encoding times, observed authorization statuses, connection/write
 timings, AAC frame and Opus packet counts, and close statuses. WebRTC bootstrap
 diagnostics identify failure categories and negotiation progress without
-including signaling contents. Null means
+including signaling contents. Malformed individual ICE candidates are counted
+and excluded while other candidates can still connect. Null means
 unobserved; HTTP status zero means no response observed. A completed batch is not proof of successful
 playback, and successful writes are not horn acknowledgments. Review the
 sanitized report before sharing; it omits names, IDs, MACs, addresses, credentials,

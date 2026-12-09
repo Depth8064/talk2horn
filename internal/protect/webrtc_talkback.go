@@ -36,9 +36,42 @@ type WebRTCBootstrapDiagnostics struct {
 	AnswerReceived  bool   `json:"answer_received"`
 	AnswerApplied   bool   `json:"answer_applied"`
 	Candidates      int    `json:"candidates_received"`
+	Rejected        int    `json:"candidates_rejected"`
+	CandidateError  string `json:"candidate_error,omitempty"`
+	CandidateFormat string `json:"candidate_format,omitempty"`
+	EndOfCandidates bool   `json:"end_of_candidates"`
 	PlaceholderOpen bool   `json:"placeholder_open"`
 	Failure         string `json:"failure,omitempty"`
 	CloseStatus     *int   `json:"close_status"`
+}
+
+func webRTCCandidateError(err error) string {
+	for _, category := range []struct{ prefix, code string }{
+		{"failed to parse foundation", "foundation"},
+		{"failed to parse component", "component"},
+		{"failed to parse priority", "priority"},
+		{"failed to parse port", "port"},
+		{"failed to parse extension", "extension"},
+		{"attribute not long enough to be ICE candidate", "incomplete"},
+	} {
+		if strings.HasPrefix(err.Error(), category.prefix) {
+			return category.code
+		}
+	}
+	return "other"
+}
+
+func webRTCCandidateFormat(candidate string) string {
+	switch {
+	case strings.HasPrefix(candidate, "candidate:"):
+		return "candidate"
+	case strings.HasPrefix(candidate, "a=candidate:"):
+		return "sdp_attribute"
+	case strings.HasPrefix(candidate, "{"):
+		return "json"
+	default:
+		return "other"
+	}
 }
 
 func webRTCID() (string, error) {
@@ -273,7 +306,7 @@ func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, event
 			var message struct {
 				Event      string  `json:"event"`
 				Answer     string  `json:"answer"`
-				Candidate  string  `json:"candidate"`
+				Candidate  *string `json:"candidate"`
 				Mid        *string `json:"mid"`
 				MLineIndex *uint16 `json:"mline_index"`
 			}
@@ -295,18 +328,30 @@ func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, event
 				diagnostic.AnswerApplied = true
 				for _, candidate := range pending {
 					if err := peer.AddICECandidate(candidate); err != nil {
+						diagnostic.Rejected++
+						diagnostic.CandidateError = "apply_failed"
 						return fail("candidate_rejected", "invalid WebRTC candidate")
 					}
 				}
 				pending = nil
 			case "icecandidate":
 				diagnostic.Candidates++
-				if message.Candidate == "" || len(pending) >= 128 {
+				if message.Candidate == nil || diagnostic.Candidates > 128 {
 					return fail("invalid_candidate", "invalid WebRTC candidate")
 				}
-				candidate := webrtc.ICECandidateInit{Candidate: message.Candidate, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
+				if *message.Candidate == "" {
+					diagnostic.EndOfCandidates = true
+				} else if _, err := ice.UnmarshalCandidate(*message.Candidate); err != nil {
+					diagnostic.Rejected++
+					diagnostic.CandidateError = webRTCCandidateError(err)
+					diagnostic.CandidateFormat = webRTCCandidateFormat(*message.Candidate)
+					continue
+				}
+				candidate := webrtc.ICECandidateInit{Candidate: *message.Candidate, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
 				if diagnostic.AnswerApplied {
 					if err := peer.AddICECandidate(candidate); err != nil {
+						diagnostic.Rejected++
+						diagnostic.CandidateError = "apply_failed"
 						return fail("candidate_rejected", "invalid WebRTC candidate")
 					}
 				} else {
