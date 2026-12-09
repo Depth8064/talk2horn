@@ -22,13 +22,14 @@ func (d Device) CanTestTone() bool {
 }
 
 type ToneProgress struct {
-	Phase       string
-	FramesSent  int
-	Total       int
-	AuthMode    string
-	TokenStatus int
-	Stage       string
-	HTTPStatus  int
+	Phase           string
+	FramesSent      int
+	Total           int
+	AuthMode        string
+	TokenStatus     int
+	Stage           string
+	HTTPStatus      int
+	WebRTCBootstrap *WebRTCBootstrapDiagnostics
 }
 
 type ToneTransportOptions struct {

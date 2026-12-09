@@ -232,9 +232,13 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	var status int
+	var bootstrap *WebRTCBootstrapDiagnostics
 	err = client.TestWebRTCTone(ctx, "device", frames[:3], func(progress ToneProgress) {
 		if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
 			status = progress.HTTPStatus
+		}
+		if progress.WebRTCBootstrap != nil {
+			bootstrap = progress.WebRTCBootstrap
 		}
 	})
 	select {
@@ -248,6 +252,10 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if status != 500 {
 		t.Fatalf("talkback response not reported: %d", status)
 	}
+	if bootstrap == nil || !bootstrap.AnswerReceived || !bootstrap.AnswerApplied ||
+		!bootstrap.PlaceholderOpen || bootstrap.Failure != "" {
+		t.Fatalf("missing bootstrap progress: %+v", bootstrap)
+	}
 	select {
 	case <-packets:
 	case <-ctx.Done():
@@ -257,6 +265,46 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	case <-removed:
 	case <-ctx.Done():
 		t.Fatal("WebRTC stream was not removed")
+	}
+}
+
+func TestWebRTCBootstrapDiagnostics(t *testing.T) {
+	tests := []struct {
+		name        string
+		event       webRTCEvent
+		failure     string
+		answer      bool
+		closeStatus *int
+	}{
+		{"remote error", webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"error","message":"private"}`)}, "remote_error", false, nil},
+		{"invalid JSON", webRTCEvent{channel: "bootstrap", data: []byte(`private`)}, "invalid_message", false, nil},
+		{"invalid type", webRTCEvent{channel: "bootstrap_message_type", err: errors.New("private")}, "invalid_message_type", false, nil},
+		{"invalid answer", webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"answer","answer":"private"}`)}, "answer_rejected", true, nil},
+		{"peer disconnected", webRTCEvent{err: errors.New("private")}, "peer_disconnected", false, nil},
+		{"signaling close", webRTCEvent{channel: "bootstrap", err: websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: "private"}}, "signaling_closed", false, func() *int { code := 1008; return &code }()},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			peer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			events := make(chan webRTCEvent, 1)
+			events <- tt.event
+			diagnostic, err := waitWebRTCBootstrap(context.Background(), peer, events)
+			if err == nil || diagnostic.Failure != tt.failure || diagnostic.AnswerReceived != tt.answer || diagnostic.AnswerApplied {
+				t.Fatalf("unexpected diagnostics: %+v, %v", diagnostic, err)
+			}
+			if (diagnostic.CloseStatus == nil) != (tt.closeStatus == nil) ||
+				(diagnostic.CloseStatus != nil && *diagnostic.CloseStatus != *tt.closeStatus) {
+				t.Fatalf("unexpected close status: %+v", diagnostic)
+			}
+			data, err := json.Marshal(diagnostic)
+			if err != nil || strings.Contains(string(data), "private") {
+				t.Fatalf("diagnostic exposed remote data: %s", data)
+			}
+		})
 	}
 }
 
