@@ -396,11 +396,11 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
 
 test('matrix nested form reports case progress and offers a cached report', async ({ page }) => {
   await page.goto('/');
-  const fragment = `<article class="device"><details open><summary>Nine-case AAC and Opus diagnostic matrix</summary>
+  const fragment = `<article class="device"><details open><summary>Five-case AAC and Opus diagnostic matrix</summary>
     <form action="/protect/test-matrix" hx-post="/protect/test-matrix" hx-target="#workspace" hx-disabled-elt="find button" data-tone-form>
       <input type="hidden" name="device_id" value="fixture-horn">
       <input type="hidden" name="tone_level" value="1">
-      <label><input type="checkbox" name="confirm_audio" value="yes" required>I authorize nine sound tests.</label>
+      <label><input type="checkbox" name="confirm_audio" value="yes" required>I authorize five sound tests.</label>
       <label><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus test may leave the horn's format changed.</label>
       <button type="submit">Run diagnostic matrix</button>
     </form></details>
@@ -408,7 +408,7 @@ test('matrix nested form reports case progress and offers a cached report', asyn
       <progress aria-label="Audio frames sent" max="1" value="0"></progress><p data-tone-count></p></div>
     <button type="button">Stop test tone</button></article>`;
   await page.route('**/settings/protect', route => route.fulfill({ contentType: 'text/html', body: fragment }));
-  const status = { phase: 'sending', matrix: true, matrix_case: 3, device_id: 'fixture-horn', frames_sent: 10, total_frames: 53, level: 1, duration: 1 };
+  const status = { phase: 'sending', matrix: true, matrix_case: 1, device_id: 'fixture-horn', frames_sent: 10, total_frames: 53, level: 1, duration: 1 };
   await page.route('**/protect/tone-status', route => route.fulfill({ json: status }));
   let requests = 0;
   let release;
@@ -430,12 +430,15 @@ test('matrix nested form reports case progress and offers a cached report', asyn
   const run = page.getByRole('button', { name: 'Run diagnostic matrix' });
   await run.click();
   expect(requests).toBe(0);
-  await page.getByRole('checkbox', { name: 'I authorize nine sound tests.' }).check();
+  await page.getByRole('checkbox', { name: 'I authorize five sound tests.' }).check();
   await page.getByRole('checkbox', { name: "I understand the Opus test may leave the horn's format changed." }).check();
   await run.click();
   await expect(run).toBeDisabled();
-  await expect(page.locator('[data-tone-phase]')).toHaveText('Matrix case 3 of 9. Sending AAC matrix audio; playback is unverified.');
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Matrix case 1 of 5. Sending AAC matrix audio; playback is unverified.');
   await expect(page.locator('[data-tone-count]')).toHaveText('10 of 53 AAC frames sent');
+  Object.assign(status, { matrix_case: 3, codec: 'opus', frames_sent: 12, total_frames: 110 });
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Matrix case 3 of 5. Sending Opus RTP packets; playback is unverified.');
+  await expect(page.locator('[data-tone-count]')).toHaveText('12 of 110 Opus packets sent');
   await expect(page.getByRole('button', { name: 'Stop test tone' })).toBeEnabled();
   release();
   await expect(page.getByRole('link', { name: 'Download matrix report' })).toHaveAttribute('href', '/protect/matrix-report');

@@ -69,10 +69,10 @@ scanning does not prove vulnerability coverage of custom statically linked C
 components. Retain the bundled FFmpeg source/build recipe and musl notices when
 redistributing. Native release archives include the WebSocket, go-opus and SIMD
 license notices.</p>
-<p>The explicit nine-case diagnostic matrix shares the single-horn reservation
-and Stop control. It encodes the one-second AAC and Opus tones before streaming,
-then compares AAC bitrate, startup preload and immediate/400 ms delayed sending
-before a final direct Opus/RTP transmission. The normal test remains 64 kbps AAC
+<p>The explicit five-case diagnostic matrix shares the single-horn reservation
+and Stop control. It encodes all one-second AAC and Opus tones before streaming,
+then compares 64/48 kbps AAC over WebSocket before 24/48/64 kbps direct Opus/RTP.
+It does not implement WebRTC. The normal test remains 64 kbps AAC
 with immediate startup. Matrix JSON is cached in memory and available through
 authenticated <code>GET /protect/matrix-report</code>; download does not rerun
 tests. Fixtures exercise unique cases, safe report fields, authentication loss,

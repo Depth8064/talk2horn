@@ -85,6 +85,7 @@ func TestOpusToneZeroLevelIsSilence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	decoder, err := goopus.NewDecoder(SampleRate, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -104,5 +105,36 @@ func TestOpusToneZeroLevelIsSilence(t *testing.T) {
 	}
 	if peak > 1 {
 		t.Fatalf("zero-level tone decoded with peak %d", peak)
+	}
+}
+
+func TestOpusToneExperimentBitrates(t *testing.T) {
+	options := ToneOptions{LevelPercent: 100, DurationSeconds: 1}
+	sizes := make([]int, 0, 3)
+	for _, bitrate := range []int{24000, 48000, 64000} {
+		packets, err := OpusToneAtBitrate(context.Background(), options, bitrate)
+		if err != nil {
+			t.Fatalf("encode %d bps: %v", bitrate, err)
+		}
+		decoder, err := goopus.NewDecoder(SampleRate, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total := 0
+		pcm := make([]int16, OpusFrameSamples)
+		for _, packet := range packets {
+			n, err := decoder.Decode(packet, pcm)
+			if err != nil || n != OpusFrameSamples {
+				t.Fatalf("decode %d bps packet: %d samples, %v", bitrate, n, err)
+			}
+			total += len(packet)
+		}
+		sizes = append(sizes, total)
+	}
+	if sizes[0] >= sizes[1] || sizes[1] >= sizes[2] {
+		t.Fatalf("encoded sizes did not increase with requested bitrates: %v", sizes)
+	}
+	if _, err := OpusToneAtBitrate(context.Background(), options, 32000); err == nil {
+		t.Fatal("unsupported experiment bitrate was accepted")
 	}
 }

@@ -204,6 +204,28 @@ Otherwise explicitly scope v1 to the verified private WebSocket flow. Reject
 incompatible media settings instead of assuming every device accepts 24 kHz AAC.
 Do not implement both transports speculatively.
 
+#### WebRTC investigation: public doorbell reference
+
+The owner subsequently approved bounded diagnostic comparisons rather than
+production transport selection. A public MIT-licensed
+[doorbell implementation](https://github.com/pnoffke/unifi-protect-door-entry/tree/fa1ee03f31ab28c1ad4371103d60c994c499328f)
+provides a concrete native WebRTC lead, not evidence that the AI Horn works
+with it. Its [signaling client](https://github.com/pnoffke/unifi-protect-door-entry/blob/fa1ee03f31ab28c1ad4371103d60c994c499328f/custom_components/unifi_protect_door_entry/webrtc_client.py)
+opens an authenticated `/api/ws/webrtc/local` WebSocket to exchange an initial
+offer/answer; its [browser card](https://github.com/pnoffke/unifi-protect-door-entry/blob/fa1ee03f31ab28c1ad4371103d60c994c499328f/src/unifi-protect-door-entry-card.js)
+then opens `api:1` and `ws:/api/ws/webrtc/signaling` data channels and requests
+livestream/talkback through their framed messages. It attaches microphone audio
+to a negotiated WebRTC sender. This is distinct from the direct UDP/RTP
+experiment and has not been implemented or verified in talk2horn.
+
+The owner's native capture showed active Opus/WebRTC and audible playback even
+though a talkback request reported `filterAddr required`; the error's role is
+unknown. Do not invent a value or treat that response as the proven cause of
+AAC failure. External STUN used by the reference is not authorization for this
+local-first daemon to contact third-party services. Future implementation must
+separately define network, signaling, cancellation, privacy and hardware
+verification boundaries before claiming compatibility.
+
 ### 3. Audible reliability is a release blocker
 
 The community reference reports occasional garbling on Protect 7.1.x even from an

@@ -286,6 +286,9 @@ an unimplemented Opus/WebRTC configuration as a matrix case.
 
 ### WEB-010: Explicit Opus/RTP Matrix Extension
 
+Historical decision and acceptance cases; superseded by WEB-011 for the active
+matrix case selection, count and encoding settings.
+
 Extend the active WEB-009 batch by appending one direct Opus/RTP case after all
 eight AAC WebSocket cases. Preserve the AAC case order and settings. Require
 both WEB-009's sound authorization and a distinct explicit acknowledgement that
@@ -327,6 +330,39 @@ remaining cases on lost authentication or cancellation.
   distinguish local transport readiness and writes from horn acknowledgement
   or physical playback. The ordinary form remains usable without JavaScript.
 
+### WEB-011: Mixed Transport and Bitrate Matrix
+
+Replace the active nine-case batch with five distinct, sequential tests on
+the same explicitly selected horn. First send AAC/WebSocket at 64 and 48 kbps
+with no preload and no initial delay. Then send direct Opus/RTP at 24, 48 and
+64 kbps target bitrates (constrained variable bitrate), 20 ms packets and a
+48 kHz RTP clock. These are three separate
+Opus negotiations and transmissions, not retries of a single configuration.
+Encode both AAC and all three Opus variants before opening any stream. Use
+one-second tones, 0–100% digital peak level, one-second pauses and the existing
+50-second overall deadline. Preserve WEB-010's explicit sound and persistent
+format-change acknowledgements, address validation, stop, redaction and
+no-automatic-restore rules.
+
+Version the report and identify each case's codec, transport, bitrate and
+timings; identify encoding duration by codec and bitrate to avoid collisions.
+Show Opus packet counts separately from AAC frames. Explain that direct
+Opus/RTP is not WebRTC and that local writes are not playback confirmation.
+On authentication loss, cancellation or deadline, skip remaining cases with
+explicit reasons. Other configuration failures do not imply that different
+configurations were attempted or succeeded.
+
+#### Acceptance Cases
+
+- The five cases occur in the specified order and contain the selected codecs,
+  transports and bitrates; no AAC preload or delayed start is used.
+- Each Opus bitrate is actually passed to the encoder and decodes as 24 kHz
+  mono audio with 20 ms packets; encoding for each happens before any stream.
+- The report includes all five cases, distinct codec/bitrate encoding timings,
+  and only sanitized fields. Authentication loss or Stop skips later cases.
+- Progress and the ordinary form show the updated total and identify direct
+  Opus packets without claiming WebRTC or audible playback.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -334,6 +370,7 @@ Depends on the private, firmware-dependent Protect API and operator network/TLS
 configuration. Consumed by future zone/audio/SIP setup; those contracts do not
 exist yet.
 WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
+WEB-011 supersedes WEB-010's active case selection; WEB-007 is unchanged.
 
 ## Acceptance Cases
 
@@ -420,8 +457,8 @@ WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
   available without JavaScript.
 - Console search requires a replaced bootstrap password, authentication and CSRF.
 - Matrix rejects unconfirmed, stale or ineligible requests and overlaps without
-  opening audio. Its report contains eight unique AAC configurations followed
-  by the separately acknowledged Opus/RTP case and safe metadata/timings, never
+  opening audio. Its report contains two AAC cases followed by three separately
+  acknowledged Opus/RTP cases and safe metadata/timings, never
   secrets or device identifiers. Failed cases preserve observed statuses; lost
   authentication skips the remainder without refresh. Stop during preparation
   prevents every audio case and releases the reservation. Download reads the
@@ -448,6 +485,11 @@ persistent talkback-format change. Do not attempt automatic restoration. This
 approves a diagnostic experiment only; it does not establish audible playback,
 general Opus speech support, WebRTC/DataChannel compatibility or format
 restoration semantics.
+
+Subsequent owner decision: reduce AAC tests to two and compare three distinct
+direct Opus/RTP bitrates, while investigating actual WebRTC separately.
+This changes the active matrix selection, not the historical WEB-009/010
+decisions; WebRTC support and physical playback remain unverified.
 
 Explicit owner choices: web UI from the start, not CLI-first; built-in single
 administrator login; environment/.env bootstrap with forced first replacement.

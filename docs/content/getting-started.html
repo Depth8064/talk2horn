@@ -131,21 +131,20 @@ interval, not a device-ready acknowledgement. Start low and increase gradually: 
 digital level does not determine physical loudness. Saved volume and alarms are not
 changed. Camera playback is not offered.</p>
 <h3>One-button diagnostic matrix</h3>
-<p>Expand <strong>Nine-case AAC and Opus diagnostic matrix</strong> on the selected horn,
-choose a low digital level (default 1%), confirm up to nine sound tests, and
+<p>Expand <strong>Five-case AAC and Opus diagnostic matrix</strong> on the selected horn,
+choose a low digital level (default 1%), confirm up to five sound tests, and
 select <strong>Run diagnostic matrix</strong>. Each case uses a one-second tone
-at 24 kHz mono. The batch compares 48/64 kbps, startup buffer off/on and
-immediate/400 ms delayed sending, with a one-second pause between cases.
-The delayed start is a comparison experiment, not a change to the normal test.
+at 24 kHz mono. It compares AAC over WebSocket at 64 and 48 kbps, with no
+preload or delay, followed by direct Opus/RTP at 24, 48 and 64 kbps target
+bitrates (constrained variable bitrate). There is a one-second pause between cases.
 The whole batch has a 50-second limit; lost authentication stops later cases.
-After the eight AAC WebSocket cases, one 48 kbps Opus/RTP case sends 20 ms
-packets with a 48 kHz RTP clock. Separately acknowledge that Protect may leave
+Each Opus/RTP case sends 20 ms packets with a 48 kHz RTP clock. Separately acknowledge that Protect may leave
 the horn's talkback format selected as Opus; no automatic restore is attempted.
 This direct RTP test is not WebRTC/DataChannel support and does not establish
 general Opus speech support. No case is retried.</p>
 <p><strong>Stop test tone</strong> also stops the whole matrix. When it finishes,
 use <strong>Copy matrix report</strong>, <strong>Download matrix report</strong>
-or expand <strong>View report for copying</strong>. The JSON includes nine
+or expand <strong>View report for copying</strong>. The JSON includes five
 case entries (including skipped cases), firmware/capabilities, a descriptor
 check, encoding times, observed authorization statuses, connection/write
 timings, AAC frame and Opus packet counts, and close statuses. Null means

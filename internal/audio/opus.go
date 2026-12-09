@@ -21,15 +21,22 @@ const (
 )
 
 func OpusTone(ctx context.Context, options ToneOptions) ([][]byte, error) {
+	return OpusToneAtBitrate(ctx, options, OpusBitrate)
+}
+
+func OpusToneAtBitrate(ctx context.Context, options ToneOptions, bitrate int) ([][]byte, error) {
 	if err := options.Validate(); err != nil {
 		return nil, err
+	}
+	if bitrate != 24000 && bitrate != 48000 && bitrate != 64000 {
+		return nil, errors.New("Opus experiment bitrate must be 24000, 48000 or 64000")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	encoder, err := goopus.NewEncoder(goopus.EncoderConfig{
-		SampleRate: SampleRate, Channels: 1, Bitrate: OpusBitrate, ConstrainedVBR: true,
+		SampleRate: SampleRate, Channels: 1, Bitrate: bitrate, ConstrainedVBR: true,
 	})
 	if err != nil {
 		return nil, errors.New("unable to initialize the Opus tone encoder")

@@ -66,7 +66,7 @@ function monitorTone(form, resuming = false) {
         }
         if (message && status.notice) message += ` ${status.notice}`;
         if (message && status.matrix) message = status.matrix_case > 0
-          ? `Matrix case ${status.matrix_case} of 9. ${message}`
+          ? `Matrix case ${status.matrix_case} of 5. ${message}`
           : `Matrix preparation. ${message}`;
         setPhase(message ?? 'Audio test status unavailable.');
         bar.max = Math.max(status.total_frames, 1);

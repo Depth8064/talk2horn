@@ -113,7 +113,7 @@ type server struct {
 	toneAttempts         uint64
 	encodeTone           func(context.Context, audio.ToneOptions) ([][]byte, error)
 	encodeMatrixTone     func(context.Context, audio.ToneOptions, int) ([][]byte, error)
-	encodeMatrixOpus     func(context.Context, audio.ToneOptions) ([][]byte, error)
+	encodeMatrixOpus     func(context.Context, audio.ToneOptions, int) ([][]byte, error)
 	matrixDeviceID       string
 	matrixJSON           string
 }
@@ -172,7 +172,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 		discoverySlots:   make(chan struct{}, 1),
 		encodeTone:       audio.Tone,
 		encodeMatrixTone: audio.ToneAtBitrate,
-		encodeMatrixOpus: audio.OpusTone,
+		encodeMatrixOpus: audio.OpusToneAtBitrate,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login", s.loginPage)

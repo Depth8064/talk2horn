@@ -58,7 +58,6 @@ type matrixDiagnostics struct {
 	SampleRate       int                         `json:"sample_rate"`
 	Channels         int                         `json:"channels"`
 	RTPClockRate     int                         `json:"rtp_clock_rate"`
-	OpusBitrate      int                         `json:"opus_bitrate"`
 	OpusPacketMS     int                         `json:"opus_packet_ms"`
 	DescriptorStatus int                         `json:"descriptor_http_status"`
 	DescriptorReason string                      `json:"descriptor_reason,omitempty"`
@@ -107,17 +106,15 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 }
 
 func newMatrixCases() []matrixCase {
-	cases := make([]matrixCase, 0, 9)
+	cases := make([]matrixCase, 0, 5)
 	for _, bitrate := range []int{64000, 48000} {
-		for _, buffer := range []bool{false, true} {
-			for _, delay := range []int{0, 400} {
-				cases = append(cases, matrixCase{Codec: "aac", Transport: "websocket", Number: len(cases) + 1, Bitrate: bitrate,
-					StartupBuffer: buffer, InitialWaitMS: delay, Outcome: "skipped", Reason: "not_reached"})
-			}
-		}
+		cases = append(cases, matrixCase{Codec: "aac", Transport: "websocket", Number: len(cases) + 1, Bitrate: bitrate,
+			Outcome: "skipped", Reason: "not_reached"})
 	}
-	cases = append(cases, matrixCase{Codec: "opus", Transport: "rtp_udp", Number: len(cases) + 1,
-		Outcome: "skipped", Reason: "not_reached"})
+	for _, bitrate := range []int{24000, 48000, 64000} {
+		cases = append(cases, matrixCase{Codec: "opus", Transport: "rtp_udp", Number: len(cases) + 1,
+			Bitrate: bitrate, Outcome: "skipped", Reason: "not_reached"})
+	}
 	return cases
 }
 
@@ -155,10 +152,10 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	report := matrixDiagnostics{
-		ReportVersion: 2, CapturedAt: time.Now().UTC(), Outcome: "completed",
-		Note:  "Nine distinct tests, not retries: eight AAC WebSocket configurations followed by one Opus RTP case. The Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. An RTP transport-ready state is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include startup preload and host scheduling.",
+		ReportVersion: 3, CapturedAt: time.Now().UTC(), Outcome: "completed",
+		Note:  "Five distinct configurations, not retries: two AAC WebSocket bitrates followed by three direct Opus RTP target bitrates using constrained variable bitrate. Opus/RTP is not WebRTC. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
 		Level: level, Duration: 1, SampleRate: audio.SampleRate, Channels: 1,
-		RTPClockRate: audio.OpusClockRate, OpusBitrate: audio.OpusBitrate,
+		RTPClockRate: audio.OpusClockRate,
 		OpusPacketMS: int(audio.OpusFrameDuration / time.Millisecond),
 		EncodingMS:   make(map[string]int64), Cases: newMatrixCases(),
 	}
@@ -203,7 +200,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		data.Error = "Unable to encode the matrix report."
 		status = http.StatusInternalServerError
 	} else {
-		data.Notice = "Nine-case audio diagnostic finished. Review and copy or download its sanitized report. Completed cases indicate local transmission only, not audible playback."
+		data.Notice = "Five-case audio diagnostic finished. Review and copy or download its sanitized report. Completed cases indicate local transmission only, not audible playback."
 		if report.Outcome != "completed" {
 			data.Error = "Matrix ended early: " + report.Reason + ". Remaining cases are marked skipped in the report."
 			status = http.StatusBadGateway
@@ -250,7 +247,7 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		start := time.Now()
 		frames, err := s.encodeMatrixTone(encodeCtx, options, bitrate)
 		cancel()
-		report.EncodingMS[strconv.Itoa(bitrate)] = time.Since(start).Milliseconds()
+		report.EncodingMS["aac_"+strconv.Itoa(bitrate)] = time.Since(start).Milliseconds()
 		if err != nil {
 			if ctx.Err() != nil {
 				endBatch("canceled_or_deadline")
@@ -261,18 +258,22 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		}
 		audioByBitrate[bitrate] = frames
 	}
-	opusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	startEncoding := time.Now()
-	opusFrames, err := s.encodeMatrixOpus(opusCtx, options)
-	cancel()
-	report.EncodingMS["opus"] = time.Since(startEncoding).Milliseconds()
-	if err != nil {
-		if ctx.Err() != nil {
-			endBatch("canceled_or_deadline")
-		} else {
-			endBatch("encoding_failed")
+	opusByBitrate := make(map[int][][]byte, 3)
+	for _, bitrate := range []int{24000, 48000, 64000} {
+		opusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		startEncoding := time.Now()
+		frames, err := s.encodeMatrixOpus(opusCtx, options, bitrate)
+		cancel()
+		report.EncodingMS["opus_"+strconv.Itoa(bitrate)] = time.Since(startEncoding).Milliseconds()
+		if err != nil {
+			if ctx.Err() != nil {
+				endBatch("canceled_or_deadline")
+			} else {
+				endBatch("encoding_failed")
+			}
+			return
 		}
-		return
+		opusByBitrate[bitrate] = frames
 	}
 	for i := range report.Cases {
 		if ctx.Err() != nil {
@@ -306,8 +307,8 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		isOpus := result.Codec == "opus"
 		frames := audioByBitrate[result.Bitrate]
 		if isOpus {
-			frames = opusFrames
-			result.TotalPackets = len(opusFrames)
+			frames = opusByBitrate[result.Bitrate]
+			result.TotalPackets = len(frames)
 		} else {
 			result.TotalFrames = len(frames)
 		}
@@ -377,7 +378,7 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		}
 		var testErr error
 		if isOpus {
-			testErr = client.TestOpusTone(ctx, operation.deviceID, operation.deviceHost, opusFrames, progressCallback)
+			testErr = client.TestOpusTone(ctx, operation.deviceID, operation.deviceHost, frames, progressCallback)
 		} else {
 			testErr = client.TestToneWithOptions(ctx, operation.deviceID, frames,
 				protect.ToneTransportOptions{StartupBuffer: result.StartupBuffer, InitialDelay: time.Duration(result.InitialWaitMS) * time.Millisecond},
