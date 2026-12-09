@@ -207,6 +207,13 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 			}
 			<-gathered
 			if err := writeWebRTCJSON(ctx, socket, struct {
+				Event     string `json:"event"`
+				Candidate string `json:"candidate"`
+			}{"icecandidate", "candidate:private"}); err != nil {
+				fail(err)
+				return
+			}
+			if err := writeWebRTCJSON(ctx, socket, struct {
 				Event  string `json:"event"`
 				Answer string `json:"answer"`
 			}{"answer", peer.LocalDescription().SDP}); err != nil {
@@ -253,7 +260,8 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 		t.Fatalf("talkback response not reported: %d", status)
 	}
 	if bootstrap == nil || !bootstrap.AnswerReceived || !bootstrap.AnswerApplied ||
-		!bootstrap.PlaceholderOpen || bootstrap.Failure != "" {
+		!bootstrap.PlaceholderOpen || bootstrap.Failure != "" || bootstrap.Rejected != 1 ||
+		bootstrap.CandidateFormat != "candidate" || bootstrap.CandidateError != "incomplete" {
 		t.Fatalf("missing bootstrap progress: %+v", bootstrap)
 	}
 	select {
@@ -305,6 +313,88 @@ func TestWebRTCBootstrapDiagnostics(t *testing.T) {
 				t.Fatalf("diagnostic exposed remote data: %s", data)
 			}
 		})
+	}
+}
+
+func TestWebRTCBootstrapSkipsMalformedCandidate(t *testing.T) {
+	for _, beforeAnswer := range []bool{true, false} {
+		t.Run(map[bool]string{true: "before_answer", false: "after_answer"}[beforeAnswer], func(t *testing.T) {
+			peer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer peer.Close()
+			remote, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer remote.Close()
+			if _, err := peer.CreateDataChannel("placeholder", nil); err != nil {
+				t.Fatal(err)
+			}
+			offer, err := peer.CreateOffer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := peer.SetLocalDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.SetRemoteDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			answer, err := remote.CreateAnswer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := remote.SetLocalDescription(answer); err != nil {
+				t.Fatal(err)
+			}
+			answerJSON, err := json.Marshal(struct {
+				Event  string `json:"event"`
+				Answer string `json:"answer"`
+			}{"answer", answer.SDP})
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := make(chan webRTCEvent, 4)
+			invalid := webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":"a=candidate:private"}`)}
+			answerEvent := webRTCEvent{channel: "bootstrap", data: answerJSON}
+			if beforeAnswer {
+				events <- invalid
+				events <- answerEvent
+			} else {
+				events <- answerEvent
+				events <- invalid
+			}
+			events <- webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":""}`)}
+			events <- webRTCEvent{channel: "placeholder_open"}
+			diagnostic, err := waitWebRTCBootstrap(context.Background(), peer, events)
+			if err != nil || !diagnostic.AnswerApplied || !diagnostic.PlaceholderOpen ||
+				diagnostic.Rejected != 1 || diagnostic.CandidateFormat != "sdp_attribute" ||
+				!diagnostic.EndOfCandidates || diagnostic.Candidates != 2 {
+				t.Fatalf("unexpected diagnostics: %+v, %v", diagnostic, err)
+			}
+			encoded, err := json.Marshal(diagnostic)
+			if err != nil || strings.Contains(string(encoded), "private") {
+				t.Fatalf("candidate data exposed: %s", encoded)
+			}
+		})
+	}
+}
+
+func TestWebRTCBootstrapBoundsCandidates(t *testing.T) {
+	peer, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	events := make(chan webRTCEvent, 129)
+	for range 129 {
+		events <- webRTCEvent{channel: "bootstrap", data: []byte(`{"event":"icecandidate","candidate":"invalid"}`)}
+	}
+	diagnostic, err := waitWebRTCBootstrap(context.Background(), peer, events)
+	if err == nil || diagnostic.Failure != "invalid_candidate" || diagnostic.Rejected != 128 || diagnostic.Candidates != 129 {
+		t.Fatalf("candidate limit not enforced: %+v, %v", diagnostic, err)
 	}
 }
 

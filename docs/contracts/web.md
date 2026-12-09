@@ -400,6 +400,10 @@ local writes as proof of physical playback.
 - The versioned report distinguishes bounded bootstrap failure categories,
   answer receipt/application, candidate count, placeholder-channel state and
   numeric signaling close status without exposing arbitrary remote content.
+- A malformed individual ICE candidate is counted and categorized in the
+  report without aborting other candidates. End-of-candidates markers are
+  accepted; applying a valid candidate that fails remains an explicit error.
+  The console-only remote-address restriction remains unchanged.
 
 ## Dependencies
 
@@ -647,6 +651,14 @@ stream removal; `make check`, `make check-security`, and `make docs` passed.
 An earlier concurrent `make check` run failed the existing audio scheduling
 drift test; the isolated rerun passed. Local container validation was blocked
 by an unavailable Docker engine. Actual AI Horn WebRTC playback is unverified.
+
+The operator's later version-5 report showed that the SDP answer was applied,
+but adding the first ICE candidate failed before the placeholder channel
+opened. It did not disclose the candidate or establish why it was rejected.
+On Windows amd64, `go test -race .\internal\protect -run TestWebRTC -count=3`
+passed for malformed candidates, candidate limits and a simulated media peer.
+`make check` passed before the final test-only additions; the updated focused
+Go tests and `make docs` passed afterward. Horn playback remains unverified.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection

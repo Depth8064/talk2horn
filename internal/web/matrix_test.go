@@ -61,6 +61,10 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 					t.Error(err)
 					return
 				}
+				if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"event":"icecandidate","candidate":"candidate:private"}`)); err != nil {
+					t.Error(err)
+					return
+				}
 				if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"event":"error","message":"private-webrtc-error"}`)); err != nil {
 					t.Error(err)
 				}
@@ -179,7 +183,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 5 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 6 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
 			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {
@@ -227,7 +231,8 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 					t.Fatalf("missing bootstrap HTTP error: %+v", webrtcCase)
 				}
 				if failToken == -1 && (webrtcCase.SetupStage != "webrtc_connect" ||
-					webrtcCase.WebRTCConnect == nil || webrtcCase.WebRTCConnect.Failure != "remote_error") {
+					webrtcCase.WebRTCConnect == nil || webrtcCase.WebRTCConnect.Failure != "remote_error" ||
+					webrtcCase.WebRTCConnect.Rejected != 1 || webrtcCase.WebRTCConnect.CandidateError != "incomplete") {
 					t.Fatalf("missing sanitized signaling error: %+v", webrtcCase)
 				}
 				for _, result := range report.Cases[1:3] {
