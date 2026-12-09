@@ -397,6 +397,9 @@ local writes as proof of physical playback.
   STUN is used, and exported diagnostics exclude signaling or network secrets.
 - Stop and timeout terminate the peer; cleanup attempts to remove the stream.
   Reports and progress describe local writes rather than audible playback.
+- The versioned report distinguishes bounded bootstrap failure categories,
+  answer receipt/application, candidate count, placeholder-channel state and
+  numeric signaling close status without exposing arbitrary remote content.
 
 ## Dependencies
 

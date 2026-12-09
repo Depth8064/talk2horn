@@ -50,6 +50,22 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 			if encodings.Load() != 5 {
 				t.Error("WebRTC opened before all codecs and bitrates were encoded")
 			}
+			if failToken == -1 {
+				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				if _, _, err := conn.Read(r.Context()); err != nil {
+					t.Error(err)
+					return
+				}
+				if err := conn.Write(r.Context(), websocket.MessageText, []byte(`{"event":"error","message":"private-webrtc-error"}`)); err != nil {
+					t.Error(err)
+				}
+				return
+			}
 			http.Error(w, "private-webrtc-body", http.StatusBadGateway)
 		case "/proxy/protect/api/talkback/speaker/private-id":
 			io.WriteString(w, `{"typeFmt":"aac","samplingRate":24000,"channels":1,"extra":"private-body"}`)
@@ -155,7 +171,7 @@ func matrixForm() url.Values {
 }
 
 func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
-	for _, failToken := range []int32{0, 2} {
+	for _, failToken := range []int32{-1, 0, 2} {
 		t.Run(strconv.Itoa(int(failToken)), func(t *testing.T) {
 			s, tokens, upgrades, opusRequests, packets := matrixFixture(t, failToken)
 			response := httptest.NewRecorder()
@@ -163,7 +179,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 4 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 5 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
 			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {
@@ -198,15 +214,21 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 					t.Fatal("case lost its audio frame count")
 				}
 			}
-			if failToken == 0 {
+			if failToken <= 0 {
 				if response.Code != 200 || tokens.Load() != 2 || upgrades.Load() != 2 || opusRequests.Load() != 3 || report.Outcome != "completed" {
 					t.Fatalf("matrix did not execute all distinct cases: %d %d %d", response.Code, tokens.Load(), upgrades.Load())
 				}
 				webrtcCase := report.Cases[0]
 				if webrtcCase.Codec != "opus" || webrtcCase.Transport != "webrtc" ||
-					webrtcCase.Bitrate != 48000 || webrtcCase.Outcome != "failed" ||
-					webrtcCase.SetupStage != "webrtc_bootstrap" || webrtcCase.SetupStatus != 502 {
+					webrtcCase.Bitrate != 48000 || webrtcCase.Outcome != "failed" {
 					t.Fatalf("missing WebRTC failure diagnostics: %+v", webrtcCase)
+				}
+				if failToken == 0 && (webrtcCase.SetupStage != "webrtc_bootstrap" || webrtcCase.SetupStatus != 502) {
+					t.Fatalf("missing bootstrap HTTP error: %+v", webrtcCase)
+				}
+				if failToken == -1 && (webrtcCase.SetupStage != "webrtc_connect" ||
+					webrtcCase.WebRTCConnect == nil || webrtcCase.WebRTCConnect.Failure != "remote_error") {
+					t.Fatalf("missing sanitized signaling error: %+v", webrtcCase)
 				}
 				for _, result := range report.Cases[1:3] {
 					if result.Outcome != "failed" || result.CloseStatus == nil || *result.CloseStatus != 1000 ||

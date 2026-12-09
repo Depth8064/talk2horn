@@ -31,6 +31,16 @@ type webRTCEvent struct {
 	err     error
 }
 
+type WebRTCBootstrapDiagnostics struct {
+	Messages        int    `json:"messages"`
+	AnswerReceived  bool   `json:"answer_received"`
+	AnswerApplied   bool   `json:"answer_applied"`
+	Candidates      int    `json:"candidates_received"`
+	PlaceholderOpen bool   `json:"placeholder_open"`
+	Failure         string `json:"failure,omitempty"`
+	CloseStatus     *int   `json:"close_status"`
+}
+
 func webRTCID() (string, error) {
 	var value [16]byte
 	if _, err := rand.Read(value[:]); err != nil {
@@ -191,13 +201,17 @@ func (c *Client) TestWebRTCTone(ctx context.Context, deviceID string, frames [][
 				return
 			}
 			if kind != websocket.MessageText {
-				enqueue(webRTCEvent{channel: "bootstrap", err: errors.New("invalid signaling message")})
+				enqueue(webRTCEvent{channel: "bootstrap_message_type", err: errors.New("invalid signaling message")})
 				return
 			}
 			enqueue(webRTCEvent{channel: "bootstrap", data: data})
 		}
 	}()
-	if err := waitWebRTCBootstrap(ctx, peer, events); err != nil {
+	bootstrap, err := waitWebRTCBootstrap(ctx, peer, events)
+	if report != nil {
+		report(ToneProgress{Phase: "connecting", Stage: "webrtc_connect", Total: len(frames), WebRTCBootstrap: &bootstrap})
+	}
+	if err != nil {
 		return err
 	}
 	if err := writeWebRTCJSON(ctx, socket, struct {
@@ -219,25 +233,43 @@ func writeWebRTCJSON(ctx context.Context, socket *websocket.Conn, value any) err
 	return socket.Write(ctx, websocket.MessageText, payload)
 }
 
-func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, events <-chan webRTCEvent) error {
-	answered := false
-	opened := false
+func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, events <-chan webRTCEvent) (WebRTCBootstrapDiagnostics, error) {
+	var diagnostic WebRTCBootstrapDiagnostics
+	fail := func(code, detail string) (WebRTCBootstrapDiagnostics, error) {
+		diagnostic.Failure = code
+		return diagnostic, webRTCFailure("webrtc_connect", 0, detail)
+	}
 	var pending []webrtc.ICECandidateInit
-	for !answered || !opened {
+	for !diagnostic.AnswerApplied || !diagnostic.PlaceholderOpen {
 		select {
 		case <-ctx.Done():
-			return webRTCFailure("webrtc_connect", 0, "WebRTC connection timed out or was canceled")
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return fail("canceled", "WebRTC connection was canceled")
+			}
+			return fail("deadline", "WebRTC connection timed out")
 		case event := <-events:
 			if event.err != nil {
-				return webRTCFailure("webrtc_connect", 0, "WebRTC bootstrap closed before connecting")
+				switch event.channel {
+				case "bootstrap":
+					if code := websocket.CloseStatus(event.err); code != -1 {
+						status := int(code)
+						diagnostic.CloseStatus = &status
+					}
+					return fail("signaling_closed", "WebRTC signaling closed before connecting")
+				case "bootstrap_message_type":
+					return fail("invalid_message_type", "invalid WebRTC signaling message type")
+				default:
+					return fail("peer_disconnected", "WebRTC peer disconnected before connecting")
+				}
 			}
 			if event.channel == "placeholder_open" {
-				opened = true
+				diagnostic.PlaceholderOpen = true
 				continue
 			}
 			if event.channel != "bootstrap" {
 				continue
 			}
+			diagnostic.Messages++
 			var message struct {
 				Event      string  `json:"event"`
 				Answer     string  `json:"answer"`
@@ -246,38 +278,46 @@ func waitWebRTCBootstrap(ctx context.Context, peer *webrtc.PeerConnection, event
 				MLineIndex *uint16 `json:"mline_index"`
 			}
 			if err := json.Unmarshal(event.data, &message); err != nil {
-				return webRTCFailure("webrtc_connect", 0, "invalid WebRTC signaling response")
+				return fail("invalid_message", "invalid WebRTC signaling response")
 			}
 			switch message.Event {
 			case "answer":
-				if answered || message.Answer == "" || peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: message.Answer}) != nil {
-					return webRTCFailure("webrtc_connect", 0, "invalid WebRTC answer")
+				if diagnostic.AnswerReceived {
+					return fail("duplicate_answer", "duplicate WebRTC answer")
 				}
-				answered = true
+				diagnostic.AnswerReceived = true
+				if message.Answer == "" {
+					return fail("missing_answer", "missing WebRTC answer")
+				}
+				if peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: message.Answer}) != nil {
+					return fail("answer_rejected", "invalid WebRTC answer")
+				}
+				diagnostic.AnswerApplied = true
 				for _, candidate := range pending {
 					if err := peer.AddICECandidate(candidate); err != nil {
-						return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+						return fail("candidate_rejected", "invalid WebRTC candidate")
 					}
 				}
 				pending = nil
 			case "icecandidate":
+				diagnostic.Candidates++
 				if message.Candidate == "" || len(pending) >= 128 {
-					return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+					return fail("invalid_candidate", "invalid WebRTC candidate")
 				}
 				candidate := webrtc.ICECandidateInit{Candidate: message.Candidate, SDPMid: message.Mid, SDPMLineIndex: message.MLineIndex}
-				if answered {
+				if diagnostic.AnswerApplied {
 					if err := peer.AddICECandidate(candidate); err != nil {
-						return webRTCFailure("webrtc_connect", 0, "invalid WebRTC candidate")
+						return fail("candidate_rejected", "invalid WebRTC candidate")
 					}
 				} else {
 					pending = append(pending, candidate)
 				}
 			case "error":
-				return webRTCFailure("webrtc_connect", 0, "Protect rejected WebRTC signaling")
+				return fail("remote_error", "Protect rejected WebRTC signaling")
 			}
 		}
 	}
-	return nil
+	return diagnostic, nil
 }
 
 func webRTCRequestPath(path string, values url.Values) string {

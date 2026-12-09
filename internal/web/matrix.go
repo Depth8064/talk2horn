@@ -15,37 +15,38 @@ import (
 )
 
 type matrixCase struct {
-	Codec              string     `json:"codec"`
-	Transport          string     `json:"transport"`
-	Number             int        `json:"case"`
-	Bitrate            int        `json:"bitrate,omitempty"`
-	StartupBuffer      bool       `json:"startup_buffer"`
-	InitialWaitMS      int        `json:"initial_wait_ms"`
-	Outcome            string     `json:"outcome"`
-	Reason             string     `json:"reason,omitempty"`
-	StartedAt          *time.Time `json:"started_at"`
-	ElapsedMS          int64      `json:"elapsed_ms"`
-	OpenedMS           *int64     `json:"opened_ms"`
-	FirstWriteMS       *int64     `json:"first_write_ms"`
-	AfterOpenMS        *int64     `json:"after_open_ms"`
-	FramesSent         int        `json:"frames_sent"`
-	TotalFrames        int        `json:"total_frames"`
-	PacketsSent        int        `json:"opus_packets_sent,omitempty"`
-	TotalPackets       int        `json:"total_opus_packets,omitempty"`
-	AuthMode           string     `json:"auth_mode,omitempty"`
-	BootstrapStatus    int        `json:"bootstrap_http_status"`
-	TokenStatus        int        `json:"token_http_status"`
-	SetupStage         string     `json:"setup_stage,omitempty"`
-	SetupStatus        int        `json:"setup_http_status"`
-	WebRTCStage        string     `json:"webrtc_stage,omitempty"`
-	WebRTCBootstrap    int        `json:"webrtc_bootstrap_http_status,omitempty"`
-	WebRTCLivestream   int        `json:"webrtc_livestream_http_status,omitempty"`
-	WebRTCTalkback     int        `json:"webrtc_talkback_http_status,omitempty"`
-	WebRTCCleanupError bool       `json:"webrtc_cleanup_failed,omitempty"`
-	CloseStatus        *int       `json:"close_status"`
-	LastPhase          string     `json:"last_phase"`
-	MinWriteIntervalMS *int64     `json:"min_write_interval_ms"`
-	MaxWriteIntervalMS *int64     `json:"max_write_interval_ms"`
+	Codec              string                              `json:"codec"`
+	Transport          string                              `json:"transport"`
+	Number             int                                 `json:"case"`
+	Bitrate            int                                 `json:"bitrate,omitempty"`
+	StartupBuffer      bool                                `json:"startup_buffer"`
+	InitialWaitMS      int                                 `json:"initial_wait_ms"`
+	Outcome            string                              `json:"outcome"`
+	Reason             string                              `json:"reason,omitempty"`
+	StartedAt          *time.Time                          `json:"started_at"`
+	ElapsedMS          int64                               `json:"elapsed_ms"`
+	OpenedMS           *int64                              `json:"opened_ms"`
+	FirstWriteMS       *int64                              `json:"first_write_ms"`
+	AfterOpenMS        *int64                              `json:"after_open_ms"`
+	FramesSent         int                                 `json:"frames_sent"`
+	TotalFrames        int                                 `json:"total_frames"`
+	PacketsSent        int                                 `json:"opus_packets_sent,omitempty"`
+	TotalPackets       int                                 `json:"total_opus_packets,omitempty"`
+	AuthMode           string                              `json:"auth_mode,omitempty"`
+	BootstrapStatus    int                                 `json:"bootstrap_http_status"`
+	TokenStatus        int                                 `json:"token_http_status"`
+	SetupStage         string                              `json:"setup_stage,omitempty"`
+	SetupStatus        int                                 `json:"setup_http_status"`
+	WebRTCStage        string                              `json:"webrtc_stage,omitempty"`
+	WebRTCBootstrap    int                                 `json:"webrtc_bootstrap_http_status,omitempty"`
+	WebRTCLivestream   int                                 `json:"webrtc_livestream_http_status,omitempty"`
+	WebRTCTalkback     int                                 `json:"webrtc_talkback_http_status,omitempty"`
+	WebRTCCleanupError bool                                `json:"webrtc_cleanup_failed,omitempty"`
+	WebRTCConnect      *protect.WebRTCBootstrapDiagnostics `json:"webrtc_connect,omitempty"`
+	CloseStatus        *int                                `json:"close_status"`
+	LastPhase          string                              `json:"last_phase"`
+	MinWriteIntervalMS *int64                              `json:"min_write_interval_ms"`
+	MaxWriteIntervalMS *int64                              `json:"max_write_interval_ms"`
 }
 
 type matrixDiagnostics struct {
@@ -159,7 +160,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	report := matrixDiagnostics{
-		ReportVersion: 4, CapturedAt: time.Now().UTC(), Outcome: "completed",
+		ReportVersion: 5, CapturedAt: time.Now().UTC(), Outcome: "completed",
 		Note:  "Six distinct configurations, not retries: Opus/WebRTC first, two AAC WebSocket bitrates, then three direct Opus RTP target bitrates using constrained variable bitrate. Direct Opus/RTP is not WebRTC. WebRTC uses only the configured console's resolved addresses and no external STUN service. A non-authentication WebRTC talkback HTTP error is reported but does not stop transmission over an independently negotiated audio track; native playback was observed despite HTTP 500. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
 		Level: level, Duration: 1, SampleRate: audio.SampleRate, Channels: 1,
 		RTPClockRate: audio.OpusClockRate,
@@ -336,6 +337,9 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 			result.LastPhase = progress.Phase
 			if result.Transport == "webrtc" && progress.Stage != "" {
 				result.WebRTCStage = progress.Stage
+			}
+			if progress.WebRTCBootstrap != nil {
+				result.WebRTCConnect = progress.WebRTCBootstrap
 			}
 			if progress.Stage == "webrtc_cleanup_failed" {
 				result.WebRTCCleanupError = true
