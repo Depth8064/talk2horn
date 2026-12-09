@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -24,9 +25,23 @@ import (
 	"github.com/coder/websocket"
 )
 
-func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atomic.Int32) {
+func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atomic.Int32, *atomic.Int32, *atomic.Int32) {
 	t.Helper()
-	tokens, upgrades := new(atomic.Int32), new(atomic.Int32)
+	tokens, upgrades, opusRequests, packets, encodings := new(atomic.Int32), new(atomic.Int32), new(atomic.Int32), new(atomic.Int32), new(atomic.Int32)
+	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { udp.Close() })
+	go func() {
+		buffer := make([]byte, 2048)
+		for {
+			if _, _, err := udp.ReadFromUDP(buffer); err != nil {
+				return
+			}
+			packets.Add(1)
+		}
+	}()
 	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/auth/login":
@@ -43,7 +58,20 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 			} else {
 				http.NotFound(w, r)
 			}
+		case "/proxy/protect/api/tcp/talkback":
+			opusRequests.Add(1)
+			if upgrades.Load() != 2 {
+				t.Error("Opus negotiation started before both AAC cases")
+			}
+			if r.Method != http.MethodGet || r.URL.Query().Get("camera") != "private-id" ||
+				r.URL.Query().Get("source") != "ucore" {
+				t.Errorf("unexpected Opus negotiation request: %s %s", r.Method, r.URL.String())
+			}
+			fmt.Fprintf(w, `{"audioRemoteTrackUrl":"rtp://127.0.0.1:%d"}`, udp.LocalAddr().(*net.UDPAddr).Port)
 		case "/proxy/protect/ws/talkback":
+			if encodings.Load() != 5 {
+				t.Error("stream opened before all codecs and bitrates were encoded")
+			}
 			count := upgrades.Add(1)
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 			if err != nil {
@@ -93,15 +121,20 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 	yes := true
 	return &server{store: store, pages: pages, client: client, discovered: true, signedIn: true,
 		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), discoverySlots: make(chan struct{}, 1),
-		devices: []protect.Device{{ID: "private-id", Name: "private-name", Host: "private-address", MAC: "private-mac",
+		devices: []protect.Device{{ID: "private-id", Name: "private-name", Host: "127.0.0.1", MAC: "private-mac",
 			Resource: "speakers", Type: "AI Horn Speaker", IsAdopted: &yes, FirmwareVersion: "1.3.11"}},
 		encodeMatrixTone: func(ctx context.Context, options audio.ToneOptions, bitrate int) ([][]byte, error) {
 			if options != (audio.ToneOptions{LevelPercent: 1, DurationSeconds: 1}) || (bitrate != 64000 && bitrate != 48000) {
 				t.Errorf("unexpected encoding options: %+v %d", options, bitrate)
 			}
+			encodings.Add(1)
 			return audio.Frames(bytes.Repeat([]byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}, 53))
 		},
-	}, tokens, upgrades
+		encodeMatrixOpus: func(ctx context.Context, options audio.ToneOptions, bitrate int) ([][]byte, error) {
+			encodings.Add(1)
+			return audio.OpusToneAtBitrate(ctx, options, bitrate)
+		},
+	}, tokens, upgrades, opusRequests, packets
 }
 
 func matrixRequest(form url.Values) *http.Request {
@@ -112,58 +145,84 @@ func matrixRequest(form url.Values) *http.Request {
 }
 
 func matrixForm() url.Values {
-	return url.Values{"connection_generation": {"0"}, "device_id": {"private-id"}, "confirm_audio": {"yes"}, "tone_level": {"1"}}
+	return url.Values{"connection_generation": {"0"}, "device_id": {"private-id"}, "confirm_audio": {"yes"},
+		"confirm_opus": {"yes"}, "tone_level": {"1"}}
 }
 
 func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
-	for _, failToken := range []int32{0, 3} {
+	for _, failToken := range []int32{0, 2} {
 		t.Run(strconv.Itoa(int(failToken)), func(t *testing.T) {
-			s, tokens, upgrades := matrixFixture(t, failToken)
+			s, tokens, upgrades, opusRequests, packets := matrixFixture(t, failToken)
 			response := httptest.NewRecorder()
 			s.testMatrix(response, matrixRequest(matrixForm()), auth.Session{})
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 8 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 5 || report.ReportVersion != 3 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
-			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie"} {
+			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {
 				if strings.Contains(export.Body.String(), secret) {
 					t.Fatalf("report exposed %q", secret)
 				}
 			}
 			if report.DescriptorStatus != 200 || report.Descriptor == nil || report.Device.FirmwareVersion != "1.3.11" ||
-				report.EncodingMS["48000"] < 0 || report.FinishedAt.Before(report.CapturedAt) || s.tone != nil || len(s.discoverySlots) != 0 {
+				report.FinishedAt.Before(report.CapturedAt) || s.tone != nil || len(s.discoverySlots) != 0 {
 				t.Fatal("missing metadata or unreleased operation")
+			}
+			for _, key := range []string{"aac_64000", "aac_48000", "opus_24000", "opus_48000", "opus_64000"} {
+				if value, ok := report.EncodingMS[key]; !ok || value < 0 {
+					t.Fatalf("missing encoding time %s", key)
+				}
+			}
+			for i, bitrate := range []int{64000, 48000} {
+				result := report.Cases[i]
+				if result.Codec != "aac" || result.Transport != "websocket" || result.Bitrate != bitrate ||
+					result.StartupBuffer || result.InitialWaitMS != 0 {
+					t.Fatalf("unexpected AAC configuration: %+v", result)
+				}
 			}
 			seen := make(map[string]bool)
 			for _, result := range report.Cases {
-				key := fmt.Sprintf("%d/%t/%d", result.Bitrate, result.StartupBuffer, result.InitialWaitMS)
+				key := fmt.Sprintf("%s/%d/%t/%d", result.Codec, result.Bitrate, result.StartupBuffer, result.InitialWaitMS)
 				if seen[key] {
 					t.Fatal("matrix duplicated a configuration")
 				}
 				seen[key] = true
-				if result.Outcome != "skipped" && result.TotalFrames != 53 {
+				if result.Codec == "aac" && result.Outcome != "skipped" && result.TotalFrames != 53 {
 					t.Fatal("case lost its audio frame count")
 				}
 			}
 			if failToken == 0 {
-				if response.Code != 200 || tokens.Load() != 8 || upgrades.Load() != 8 || report.Outcome != "completed" {
-					t.Fatalf("matrix did not execute eight distinct cases: %d %d %d", response.Code, tokens.Load(), upgrades.Load())
+				if response.Code != 200 || tokens.Load() != 2 || upgrades.Load() != 2 || opusRequests.Load() != 3 || report.Outcome != "completed" {
+					t.Fatalf("matrix did not execute all distinct cases: %d %d %d", response.Code, tokens.Load(), upgrades.Load())
 				}
-				for _, result := range report.Cases {
+				for _, result := range report.Cases[:2] {
 					if result.Outcome != "failed" || result.CloseStatus == nil || *result.CloseStatus != 1000 ||
 						result.OpenedMS == nil || result.AfterOpenMS == nil || result.AuthMode != protect.TalkbackAuthSession404 ||
 						result.BootstrapStatus != 200 || result.TokenStatus != 404 {
 						t.Fatalf("missing safe failure diagnostics: %+v", result)
 					}
 				}
+				totalPackets := 0
+				for i, opusCase := range report.Cases[2:] {
+					if opusCase.Codec != "opus" || opusCase.Transport != "rtp_udp" || opusCase.Outcome != "transmitted" ||
+						opusCase.Bitrate != []int{24000, 48000, 64000}[i] ||
+						opusCase.SetupStatus != http.StatusOK || opusCase.PacketsSent != opusCase.TotalPackets ||
+						opusCase.TotalPackets == 0 || opusCase.OpenedMS == nil || opusCase.FirstWriteMS == nil {
+						t.Fatalf("Opus case report is incomplete: %+v", opusCase)
+					}
+					totalPackets += opusCase.TotalPackets
+				}
+				if count := packets.Load(); int(count) != totalPackets {
+					t.Fatalf("Opus sent %d packets, received %d", totalPackets, count)
+				}
 			} else {
-				if response.Code != 502 || tokens.Load() != 3 || upgrades.Load() != 2 || report.Reason != "sign_in_required" ||
-					report.Cases[2].SetupStatus != 401 || s.signedIn {
+				if response.Code != 502 || tokens.Load() != 2 || upgrades.Load() != 1 || opusRequests.Load() != 0 ||
+					report.Reason != "sign_in_required" || report.Cases[1].SetupStatus != 401 || s.signedIn {
 					t.Fatal("matrix continued after losing authentication")
 				}
-				for _, result := range report.Cases[3:] {
+				for _, result := range report.Cases[2:] {
 					if result.Outcome != "skipped" || result.Reason != "sign_in_required" || result.StartedAt != nil {
 						t.Fatal("remaining case was not explicitly skipped")
 					}
@@ -188,8 +247,8 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 }
 
 func TestMatrixGuardsAndStop(t *testing.T) {
-	s, tokens, upgrades := matrixFixture(t, 0)
-	for _, field := range []string{"confirm_audio", "device_id", "connection_generation", "tone_level"} {
+	s, tokens, upgrades, _, _ := matrixFixture(t, 0)
+	for _, field := range []string{"confirm_audio", "confirm_opus", "device_id", "connection_generation", "tone_level"} {
 		form := matrixForm()
 		form.Set(field, "invalid")
 		response := httptest.NewRecorder()
@@ -197,6 +256,7 @@ func TestMatrixGuardsAndStop(t *testing.T) {
 		if response.Code != 422 || tokens.Load() != 0 || upgrades.Load() != 0 || s.tone != nil {
 			t.Fatalf("invalid %s started a matrix", field)
 		}
+
 	}
 	entered := make(chan struct{})
 	s.encodeMatrixTone = func(ctx context.Context, _ audio.ToneOptions, _ int) ([][]byte, error) {
@@ -234,4 +294,5 @@ func TestMatrixGuardsAndStop(t *testing.T) {
 			t.Fatal("canceled batch started an audio case")
 		}
 	}
+
 }

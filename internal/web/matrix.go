@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -14,8 +15,10 @@ import (
 )
 
 type matrixCase struct {
+	Codec              string     `json:"codec"`
+	Transport          string     `json:"transport"`
 	Number             int        `json:"case"`
-	Bitrate            int        `json:"bitrate"`
+	Bitrate            int        `json:"bitrate,omitempty"`
 	StartupBuffer      bool       `json:"startup_buffer"`
 	InitialWaitMS      int        `json:"initial_wait_ms"`
 	Outcome            string     `json:"outcome"`
@@ -27,6 +30,8 @@ type matrixCase struct {
 	AfterOpenMS        *int64     `json:"after_open_ms"`
 	FramesSent         int        `json:"frames_sent"`
 	TotalFrames        int        `json:"total_frames"`
+	PacketsSent        int        `json:"opus_packets_sent,omitempty"`
+	TotalPackets       int        `json:"total_opus_packets,omitempty"`
 	AuthMode           string     `json:"auth_mode,omitempty"`
 	BootstrapStatus    int        `json:"bootstrap_http_status"`
 	TokenStatus        int        `json:"token_http_status"`
@@ -52,6 +57,8 @@ type matrixDiagnostics struct {
 	Duration         int                         `json:"tone_duration_seconds"`
 	SampleRate       int                         `json:"sample_rate"`
 	Channels         int                         `json:"channels"`
+	RTPClockRate     int                         `json:"rtp_clock_rate"`
+	OpusPacketMS     int                         `json:"opus_packet_ms"`
 	DescriptorStatus int                         `json:"descriptor_http_status"`
 	DescriptorReason string                      `json:"descriptor_reason,omitempty"`
 	Descriptor       *protect.TalkbackDescriptor `json:"descriptor"`
@@ -67,14 +74,22 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 	}
 	deviceID := r.PostForm.Get("device_id")
 	eligible := false
+	deviceHost := ""
 	for _, device := range s.devices {
 		if device.ID == deviceID && device.CanTestTone() {
 			eligible = true
+			deviceHost = device.Host
 			break
 		}
 	}
 	if !eligible || !s.discovered || !s.signedIn || s.client == nil || s.mfaRequired {
 		return nil, nil, errors.New("sign in and select an adopted AI Horn Speaker from the discovered inventory")
+	}
+	if matrix {
+		host, err := netip.ParseAddr(deviceHost)
+		if err != nil || host.IsMulticast() || host.IsUnspecified() {
+			return nil, nil, errors.New("the selected horn must have a valid discovered IP address for the Opus RTP case")
+		}
 	}
 	if r.PostForm.Get("confirm_audio") != "yes" {
 		return nil, nil, errors.New("confirm that this test will emit sound and that the horn's volume and surroundings are safe")
@@ -82,7 +97,7 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 	s.toneAttempts++
 	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
 		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent,
-		startupBuffer: startupBuffer, matrix: matrix, attempt: s.toneAttempts}
+		startupBuffer: startupBuffer, matrix: matrix, attempt: s.toneAttempts, deviceHost: deviceHost, codec: "aac"}
 	s.tone = operation
 	if matrix {
 		s.matrixDeviceID, s.matrixJSON = "", ""
@@ -91,14 +106,14 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 }
 
 func newMatrixCases() []matrixCase {
-	cases := make([]matrixCase, 0, 8)
+	cases := make([]matrixCase, 0, 5)
 	for _, bitrate := range []int{64000, 48000} {
-		for _, buffer := range []bool{false, true} {
-			for _, delay := range []int{0, 400} {
-				cases = append(cases, matrixCase{Number: len(cases) + 1, Bitrate: bitrate,
-					StartupBuffer: buffer, InitialWaitMS: delay, Outcome: "skipped", Reason: "not_reached"})
-			}
-		}
+		cases = append(cases, matrixCase{Codec: "aac", Transport: "websocket", Number: len(cases) + 1, Bitrate: bitrate,
+			Outcome: "skipped", Reason: "not_reached"})
+	}
+	for _, bitrate := range []int{24000, 48000, 64000} {
+		cases = append(cases, matrixCase{Codec: "opus", Transport: "rtp_udp", Number: len(cases) + 1,
+			Bitrate: bitrate, Outcome: "skipped", Reason: "not_reached"})
 	}
 	return cases
 }
@@ -109,6 +124,12 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 	if err != nil || options.Validate() != nil {
 		data := s.data(session)
 		data.Error = "Enter a whole-number matrix tone level from 0 to 100 percent."
+		s.render(w, r, data, http.StatusUnprocessableEntity)
+		return
+	}
+	if r.PostForm.Get("confirm_opus") != "yes" {
+		data := s.data(session)
+		data.Error = "Confirm that the Opus case may leave the horn's talkback format set to Opus; no automatic restore is attempted."
 		s.render(w, r, data, http.StatusUnprocessableEntity)
 		return
 	}
@@ -131,10 +152,12 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	report := matrixDiagnostics{
-		ReportVersion: 1, CapturedAt: time.Now().UTC(), Outcome: "completed",
-		Note:  "Eight distinct AAC configurations, not retries. Frame writes/session completion do not prove audible playback. Close status 1005 means an empty close frame; -1 means unavailable. Write intervals include startup preload and host scheduling.",
+		ReportVersion: 3, CapturedAt: time.Now().UTC(), Outcome: "completed",
+		Note:  "Five distinct configurations, not retries: two AAC WebSocket bitrates followed by three direct Opus RTP target bitrates using constrained variable bitrate. Opus/RTP is not WebRTC. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
 		Level: level, Duration: 1, SampleRate: audio.SampleRate, Channels: 1,
-		EncodingMS: make(map[string]int64), Cases: newMatrixCases(),
+		RTPClockRate: audio.OpusClockRate,
+		OpusPacketMS: int(audio.OpusFrameDuration / time.Millisecond),
+		EncodingMS:   make(map[string]int64), Cases: newMatrixCases(),
 	}
 	s.mu.Lock()
 	report.Console = s.consoleInfo
@@ -177,7 +200,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		data.Error = "Unable to encode the matrix report."
 		status = http.StatusInternalServerError
 	} else {
-		data.Notice = "Diagnostic matrix finished. Review and copy or download its sanitized report. Completed cases indicate transmission only, not audible playback."
+		data.Notice = "Five-case audio diagnostic finished. Review and copy or download its sanitized report. Completed cases indicate local transmission only, not audible playback."
 		if report.Outcome != "completed" {
 			data.Error = "Matrix ended early: " + report.Reason + ". Remaining cases are marked skipped in the report."
 			status = http.StatusBadGateway
@@ -224,7 +247,7 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		start := time.Now()
 		frames, err := s.encodeMatrixTone(encodeCtx, options, bitrate)
 		cancel()
-		report.EncodingMS[strconv.Itoa(bitrate)] = time.Since(start).Milliseconds()
+		report.EncodingMS["aac_"+strconv.Itoa(bitrate)] = time.Since(start).Milliseconds()
 		if err != nil {
 			if ctx.Err() != nil {
 				endBatch("canceled_or_deadline")
@@ -234,6 +257,23 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 			return
 		}
 		audioByBitrate[bitrate] = frames
+	}
+	opusByBitrate := make(map[int][][]byte, 3)
+	for _, bitrate := range []int{24000, 48000, 64000} {
+		opusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		startEncoding := time.Now()
+		frames, err := s.encodeMatrixOpus(opusCtx, options, bitrate)
+		cancel()
+		report.EncodingMS["opus_"+strconv.Itoa(bitrate)] = time.Since(startEncoding).Milliseconds()
+		if err != nil {
+			if ctx.Err() != nil {
+				endBatch("canceled_or_deadline")
+			} else {
+				endBatch("encoding_failed")
+			}
+			return
+		}
+		opusByBitrate[bitrate] = frames
 	}
 	for i := range report.Cases {
 		if ctx.Err() != nil {
@@ -264,72 +304,101 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		stamp := start.UTC()
 		result.StartedAt = &stamp
 		result.Outcome, result.Reason, result.LastPhase = "failed", "", "authorizing"
-		result.TotalFrames = len(audioByBitrate[result.Bitrate])
+		isOpus := result.Codec == "opus"
+		frames := audioByBitrate[result.Bitrate]
+		if isOpus {
+			frames = opusByBitrate[result.Bitrate]
+			result.TotalPackets = len(frames)
+		} else {
+			result.TotalFrames = len(frames)
+		}
+		total := result.TotalFrames
+		if isOpus {
+			total = result.TotalPackets
+		}
 		var opened, lastWrite time.Time
 		s.mu.Lock()
 		if !operation.stopped {
-			operation.phase, operation.framesSent, operation.totalFrames = "authorizing", 0, result.TotalFrames
+			operation.phase, operation.framesSent, operation.totalFrames = "authorizing", 0, total
 			operation.matrixCase = result.Number
+			operation.codec = result.Codec
 		}
 		s.mu.Unlock()
-		err := client.TestToneWithOptions(ctx, operation.deviceID, audioByBitrate[result.Bitrate],
-			protect.ToneTransportOptions{StartupBuffer: result.StartupBuffer, InitialDelay: time.Duration(result.InitialWaitMS) * time.Millisecond},
-			func(progress protect.ToneProgress) {
-				now := time.Now()
-				result.LastPhase = progress.Phase
-				if progress.AuthMode != "" {
-					result.AuthMode = progress.AuthMode
-				}
-				switch progress.Stage {
-				case "bootstrap":
-					result.BootstrapStatus = progress.HTTPStatus
-				case "token":
-					result.TokenStatus = progress.HTTPStatus
-				}
-				if progress.Phase == "arming" {
-					opened = now
-					ms := now.Sub(start).Milliseconds()
-					result.OpenedMS = &ms
-				}
-				if progress.Phase == "sending" {
-					if result.FirstWriteMS == nil {
-						ms := now.Sub(start).Milliseconds()
-						result.FirstWriteMS = &ms
-					}
-					if !lastWrite.IsZero() {
-						ms := now.Sub(lastWrite).Milliseconds()
-						if result.MinWriteIntervalMS == nil || ms < *result.MinWriteIntervalMS {
-							result.MinWriteIntervalMS = &ms
-						}
-						if result.MaxWriteIntervalMS == nil || ms > *result.MaxWriteIntervalMS {
-							result.MaxWriteIntervalMS = &ms
-						}
-					}
-					lastWrite = now
+		progressCallback := func(progress protect.ToneProgress) {
+			now := time.Now()
+			result.LastPhase = progress.Phase
+			if progress.AuthMode != "" {
+				result.AuthMode = progress.AuthMode
+			}
+			switch progress.Stage {
+			case "bootstrap":
+				result.BootstrapStatus = progress.HTTPStatus
+			case "token":
+				result.TokenStatus = progress.HTTPStatus
+			case "opus_endpoint":
+				result.SetupStage, result.SetupStatus = progress.Stage, progress.HTTPStatus
+			}
+			if progress.Phase == "arming" || progress.Phase == "transport_ready" {
+				opened = now
+				ms := now.Sub(start).Milliseconds()
+				result.OpenedMS = &ms
+			}
+			if progress.Phase == "sending" {
+				if isOpus {
+					result.PacketsSent = progress.FramesSent
+				} else {
 					result.FramesSent = progress.FramesSent
 				}
-				s.mu.Lock()
-				if !operation.stopped {
-					operation.phase, operation.framesSent = progress.Phase, result.FramesSent
-					operation.totalFrames, operation.authMode = result.TotalFrames, result.AuthMode
+				if result.FirstWriteMS == nil {
+					ms := now.Sub(start).Milliseconds()
+					result.FirstWriteMS = &ms
 				}
-				s.mu.Unlock()
-			})
+				if !lastWrite.IsZero() {
+					ms := now.Sub(lastWrite).Milliseconds()
+					if result.MinWriteIntervalMS == nil || ms < *result.MinWriteIntervalMS {
+						result.MinWriteIntervalMS = &ms
+					}
+					if result.MaxWriteIntervalMS == nil || ms > *result.MaxWriteIntervalMS {
+						result.MaxWriteIntervalMS = &ms
+					}
+				}
+				lastWrite = now
+			}
+			s.mu.Lock()
+			if !operation.stopped {
+				operation.phase = progress.Phase
+				if isOpus {
+					operation.framesSent, operation.totalFrames = result.PacketsSent, result.TotalPackets
+				} else {
+					operation.framesSent, operation.totalFrames = result.FramesSent, result.TotalFrames
+				}
+				operation.authMode = progress.AuthMode
+			}
+			s.mu.Unlock()
+		}
+		var testErr error
+		if isOpus {
+			testErr = client.TestOpusTone(ctx, operation.deviceID, operation.deviceHost, frames, progressCallback)
+		} else {
+			testErr = client.TestToneWithOptions(ctx, operation.deviceID, frames,
+				protect.ToneTransportOptions{StartupBuffer: result.StartupBuffer, InitialDelay: time.Duration(result.InitialWaitMS) * time.Millisecond},
+				progressCallback)
+		}
 		result.ElapsedMS = time.Since(start).Milliseconds()
 		if !opened.IsZero() {
 			ms := time.Since(opened).Milliseconds()
 			result.AfterOpenMS = &ms
 		}
-		if err == nil {
+		if testErr == nil {
 			result.Outcome = "transmitted"
 		} else {
 			result.Reason = "stream_failed"
 			var setup *protect.TalkbackSetupError
 			var closed *protect.TalkbackClosedError
-			if errors.As(err, &setup) {
+			if errors.As(testErr, &setup) {
 				result.Reason, result.SetupStage, result.SetupStatus = "setup_failed", setup.Stage, setup.HTTPStatus
 			}
-			if errors.As(err, &closed) {
+			if errors.As(testErr, &closed) {
 				result.Reason = "peer_closed"
 				code := closed.Code
 				result.CloseStatus = &code
@@ -338,7 +407,7 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 				result.Reason = "canceled_or_deadline"
 			}
 			s.logger.Warn("horn matrix case failed", "attempt", operation.attempt, "case", result.Number,
-				"reason", result.Reason, "frames_sent", result.FramesSent, "elapsed_ms", result.ElapsedMS)
+				"reason", result.Reason, "frames_sent", result.FramesSent, "opus_packets_sent", result.PacketsSent, "elapsed_ms", result.ElapsedMS)
 		}
 		if !client.Authenticated() || client.MFARequired() {
 			endBatch("sign_in_required")

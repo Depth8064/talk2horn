@@ -49,7 +49,7 @@ COPY --from=audio-build /out/share/ffmpeg /usr/share/ffmpeg
 COPY --from=audio-build /out/share/musl /usr/share/musl
 COPY Dockerfile /usr/share/ffmpeg/Dockerfile
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY LICENSE LICENSE.websocket /usr/share/doc/talk2horn/
+COPY LICENSE LICENSE.websocket LICENSE.go-opus LICENSE.simd /usr/share/doc/talk2horn/
 COPY --from=build /server /server
 COPY --from=build --chown=65532:65532 /data /data
 ENV PATH=/usr/local/bin APP_ADDR=:8080 APP_DATA_DIR=/data
