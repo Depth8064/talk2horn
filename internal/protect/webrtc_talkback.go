@@ -375,7 +375,7 @@ func webRTCRequestPath(path string, values url.Values) string {
 
 func webRTCTrackMatches(msid, value string) bool {
 	fields := strings.Fields(value)
-	return len(fields) > 0 && fields[0] == msid
+	return len(fields) > 0 && (fields[0] == msid || fields[0] == "audio-stream."+msid)
 }
 
 type webRTCTrack struct {
@@ -533,7 +533,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 					}
 					if frame.kind == webRTCFrameBody && event.channel == "ws:/api/ws/webrtc/signaling" && message.Type == "offer" {
 						if message.Offer == "" || pendingOffer != "" || answered {
-							return webRTCFailure("webrtc_offer", 0, "unexpected WebRTC media offer")
+							return &TalkbackSetupError{Stage: "webrtc_offer", ReasonCode: "unexpected_offer", detail: errors.New("unexpected WebRTC media offer")}
 						}
 						pendingOffer = message.Offer
 					}
@@ -548,9 +548,10 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				progress("connecting", "webrtc_livestream", 0, 0)
 			}
 			if streamID != "" && pendingOffer != "" && !answered {
-				trackSender, err = answerWebRTCOffer(api, peer, signaling, track, streamID, pendingOffer)
-				if err != nil {
-					return webRTCFailure("webrtc_offer", 0, "unable to negotiate the selected WebRTC audio track")
+				var failure string
+				trackSender, failure = answerWebRTCOffer(api, peer, signaling, track, streamID, pendingOffer)
+				if failure != "" {
+					return &TalkbackSetupError{Stage: "webrtc_offer", ReasonCode: failure, detail: errors.New("unable to negotiate the selected WebRTC audio track")}
 				}
 				answered = true
 				stage = "webrtc_offer"
@@ -648,10 +649,10 @@ func sendWebRTCSignal(channel *webrtc.DataChannel, body any) error {
 
 func answerWebRTCOffer(api *webrtc.API, peer *webrtc.PeerConnection, signaling *webrtc.DataChannel,
 	track *webRTCTrack, streamID, offer string,
-) (*webrtc.RTPSender, error) {
+) (*webrtc.RTPSender, string) {
 	var description sdp.SessionDescription
 	if err := description.Unmarshal([]byte(offer)); err != nil {
-		return nil, err
+		return nil, "invalid_sdp"
 	}
 	mid := ""
 	for _, section := range description.MediaDescriptions {
@@ -670,16 +671,16 @@ func answerWebRTCOffer(api *webrtc.API, peer *webrtc.PeerConnection, signaling *
 		}
 		if matches {
 			if mid != "" || sectionMID == "" {
-				return nil, errors.New("ambiguous WebRTC audio track")
+				return nil, "ambiguous_track"
 			}
 			mid = sectionMID
 		}
 	}
 	if mid == "" {
-		return nil, errors.New("WebRTC offer does not contain the selected audio track")
+		return nil, "track_not_found"
 	}
 	if err := peer.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
-		return nil, err
+		return nil, "remote_description"
 	}
 	var selected *webrtc.RTPTransceiver
 	for _, transceiver := range peer.GetTransceivers() {
@@ -689,27 +690,27 @@ func answerWebRTCOffer(api *webrtc.API, peer *webrtc.PeerConnection, signaling *
 		}
 	}
 	if selected == nil || selected.Sender() != nil {
-		return nil, errors.New("WebRTC audio sender is unavailable")
+		return nil, "sender_unavailable"
 	}
 	sender, err := api.NewRTPSender(track, peer.SCTP().Transport())
 	if err != nil {
-		return nil, err
+		return nil, "sender_creation"
 	}
 	if err := selected.SetSender(sender, track); err != nil {
 		sender.Stop()
-		return nil, err
+		return nil, "sender_assignment"
 	}
 	answer, err := peer.CreateAnswer(nil)
 	if err != nil {
-		return nil, err
+		return nil, "answer_creation"
 	}
 	if err := peer.SetLocalDescription(answer); err != nil {
-		return nil, err
+		return nil, "local_description"
 	}
 	if err := sendWebRTCSignal(signaling, answer); err != nil {
-		return nil, err
+		return nil, "answer_send"
 	}
-	return sender, nil
+	return sender, ""
 }
 
 func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *webRTCTrack, frames [][]byte,
