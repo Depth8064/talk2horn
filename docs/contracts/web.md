@@ -411,6 +411,10 @@ local writes as proof of physical playback.
 - Track selection accepts the exact livestream ID or the observed
   `audio-stream.` namespace followed by that ID, not arbitrary suffix matches.
   Offer failures report fixed categories rather than remote SDP or errors.
+- Data-channel failures report fixed failure and channel categories and
+  negotiation milestones, without including message contents or identifiers.
+  Invalid messages remain errors; this diagnostic does not authorize ignoring
+  unframed or malformed input.
 
 ## Dependencies
 
@@ -688,6 +692,19 @@ and `go test -race .\internal\protect -run TestWebRTC -count=3` passed; the
 simulated peer received Opus with the prefixed ID and rejected an unrelated
 track with a sanitized category. An initial targeted matrix race test failed
 on RTP scheduling; an isolated rerun and the full check passed.
+
+The operator's version-7 report reached the open bootstrap channel and
+livestream HTTP 200 but failed at `webrtc_channels`; no WebRTC audio was sent.
+The report does not establish which channel event or negotiation milestone
+caused the failure. The earlier native capture included an unframed API error,
+but it does not prove that the same message caused this failure.
+On Windows amd64, `go test -race .\internal\protect -run TestWebRTC -count=3`
+and the focused matrix report tests passed with simulated channel errors.
+`make check` failed twice on timing-sensitive audio tests; those tests passed
+in isolation, and `make check` passed with `GOFLAGS=-p=1` to serialize Go
+packages. `make docs` passed. Horn playback remains unverified.
+The final milestone-field rename was followed by focused WebRTC and matrix
+report race tests.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection

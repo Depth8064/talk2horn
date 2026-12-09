@@ -49,10 +49,11 @@ type talkbackAuthorization struct {
 }
 
 type TalkbackSetupError struct {
-	Stage      string
-	HTTPStatus int
-	ReasonCode string
-	detail     error
+	Stage          string
+	HTTPStatus     int
+	ReasonCode     string
+	WebRTCChannels *WebRTCChannelDiagnostics
+	detail         error
 }
 
 func (e *TalkbackSetupError) Error() string {

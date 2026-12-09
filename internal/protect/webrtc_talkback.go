@@ -29,6 +29,17 @@ type webRTCEvent struct {
 	channel string
 	data    []byte
 	err     error
+	reason  string
+}
+
+type WebRTCChannelDiagnostics struct {
+	Failure           string `json:"failure"`
+	Channel           string `json:"channel"`
+	MessageFormat     string `json:"message_format,omitempty"`
+	StreamIDReceived  bool   `json:"stream_id_received"`
+	OfferReceived     bool   `json:"offer_received"`
+	AnswerQueued      bool   `json:"answer_queued"`
+	TalkbackRequested bool   `json:"talkback_requested"`
 }
 
 type WebRTCBootstrapDiagnostics struct {
@@ -174,7 +185,7 @@ func (c *Client) TestWebRTCTone(ctx context.Context, deviceID string, frames [][
 	}
 	peer.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		if state == webrtc.PeerConnectionStateFailed || state == webrtc.PeerConnectionStateClosed {
-			enqueue(webRTCEvent{err: errors.New("WebRTC peer disconnected")})
+			enqueue(webRTCEvent{err: errors.New("WebRTC peer disconnected"), reason: "peer_disconnected"})
 		}
 	})
 	placeholder, err := peer.CreateDataChannel("placeholder", nil)
@@ -403,8 +414,12 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 		}
 		channel.OnOpen(func() { enqueue(webRTCEvent{channel: label + "_open"}) })
 		channel.OnMessage(func(message webrtc.DataChannelMessage) {
-			if message.IsString || len(message.Data) > webRTCFrameLimit {
-				enqueue(webRTCEvent{channel: label, err: errors.New("invalid data channel message")})
+			if message.IsString {
+				enqueue(webRTCEvent{channel: label, err: errors.New("invalid data channel message"), reason: "string_message"})
+				return
+			}
+			if len(message.Data) > webRTCFrameLimit {
+				enqueue(webRTCEvent{channel: label, err: errors.New("invalid data channel message"), reason: "message_too_large"})
 				return
 			}
 			enqueue(webRTCEvent{channel: label, data: append([]byte(nil), message.Data...)})
@@ -445,6 +460,14 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 	apiOpen, signalingOpen, requested, answered, talkbackRequested, talkbackResponded := false, false, false, false, false, false
 	stage := "webrtc_channels"
 	streamID, pendingOffer, headerID := "", "", ""
+	channelFailure := func(failure, channel, format string) error {
+		return &TalkbackSetupError{Stage: "webrtc_channels", detail: errors.New("WebRTC channel failed"),
+			WebRTCChannels: &WebRTCChannelDiagnostics{
+				Failure: failure, Channel: channel, MessageFormat: format,
+				StreamIDReceived: streamID != "", OfferReceived: pendingOffer != "",
+				AnswerQueued: answered, TalkbackRequested: talkbackRequested,
+			}}
+	}
 	defer func() {
 		if streamID == "" {
 			return
@@ -478,7 +501,13 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				continue
 			}
 			if event.err != nil {
-				return webRTCFailure("webrtc_channels", 0, "WebRTC channel closed or received invalid data")
+				channel := webRTCChannelName(event.channel)
+				switch event.reason {
+				case "string_message", "message_too_large", "peer_disconnected":
+					return channelFailure(event.reason, channel, "")
+				default:
+					return channelFailure("channel_error", channel, "")
+				}
 			}
 			switch event.channel {
 			case "api:1_open":
@@ -488,7 +517,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 			case "api:1", "ws:/api/ws/webrtc/signaling":
 				decoded, err := decodeWebRTCFrames(event.data)
 				if err != nil {
-					return webRTCFailure("webrtc_channels", 0, "invalid WebRTC data channel frame")
+					return channelFailure("invalid_frame", webRTCChannelName(event.channel), webRTCMessageFormat(event.data))
 				}
 				for _, frame := range decoded {
 					if frame.format == webRTCFormatBytes {
@@ -502,7 +531,11 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 						Offer      string `json:"offer"`
 					}
 					if err := json.Unmarshal(frame.payload, &message); err != nil {
-						return webRTCFailure("webrtc_channels", 0, "invalid WebRTC data channel message")
+						failure := "invalid_json"
+						if json.Valid(frame.payload) {
+							failure = "invalid_message_fields"
+						}
+						return channelFailure(failure, webRTCChannelName(event.channel), "framed")
 					}
 					if frame.kind == webRTCFrameHeader && event.channel == "api:1" {
 						headerID = message.ID
@@ -585,6 +618,27 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 	}()
 	progress("transport_ready", "webrtc_audio", 0, 0)
 	return sendWebRTCPackets(ctx, peer, track, frames, progress)
+}
+
+func webRTCChannelName(channel string) string {
+	switch channel {
+	case "api:1":
+		return "api"
+	case "ws:/api/ws/webrtc/signaling":
+		return "signaling"
+	default:
+		return "peer"
+	}
+}
+
+func webRTCMessageFormat(data []byte) string {
+	if json.Valid(data) {
+		return "raw_json"
+	}
+	if len(data) > 0 && (data[0] == webRTCFrameHeader || data[0] == webRTCFrameBody) {
+		return "framed"
+	}
+	return "other"
 }
 
 func waitWebRTCFlush(channel *webrtc.DataChannel) error {
