@@ -22,7 +22,15 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if testing.Short() {
 		t.Skip("WebRTC integration requires local UDP and real-time pacing")
 	}
+	for _, mismatched := range []bool{false, true} {
+		t.Run(map[bool]string{false: "matching_track", true: "unrelated_track"}[mismatched], func(t *testing.T) {
+			testWebRTCToneNegotiation(t, mismatched)
+		})
+	}
+}
 
+func testWebRTCToneNegotiation(t *testing.T, mismatched bool) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	packets := make(chan struct{}, 10)
@@ -128,9 +136,13 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 						fail(err)
 						return
 					}
+					streamID := "audio-stream.stream-id"
+					if mismatched {
+						streamID = "audio-stream.private-other"
+					}
 					remoteTrack, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
 						MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2,
-					}, "server-track", "stream-id")
+					}, "server-track", streamID)
 					if err != nil {
 						fail(err)
 						return
@@ -275,6 +287,19 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 		t.Fatal(serverErr)
 	default:
 	}
+	if mismatched {
+		var setup *TalkbackSetupError
+		if !errors.As(err, &setup) || setup.Stage != "webrtc_offer" || setup.ReasonCode != "track_not_found" ||
+			strings.Contains(err.Error(), "private-other") {
+			t.Fatalf("unexpected or unsanitized offer failure: %v", err)
+		}
+		select {
+		case <-removed:
+		case <-ctx.Done():
+			t.Fatal("WebRTC stream was not removed after offer failure")
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +321,31 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	case <-removed:
 	case <-ctx.Done():
 		t.Fatal("WebRTC stream was not removed")
+	}
+}
+
+func TestWebRTCTrackMatches(t *testing.T) {
+	for _, tt := range []struct {
+		value string
+		want  bool
+	}{
+		{"stream-id track", true},
+		{"audio-stream.stream-id track", true},
+		{"video-stream.stream-id track", false},
+		{"other.audio-stream.stream-id track", false},
+		{"audio-stream.stream-id-extra track", false},
+		{"", false},
+	} {
+		if got := webRTCTrackMatches("stream-id", tt.value); got != tt.want {
+			t.Errorf("webRTCTrackMatches(%q) = %t, want %t", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestWebRTCOfferFailureIsSanitized(t *testing.T) {
+	_, failure := answerWebRTCOffer(nil, nil, nil, nil, "private-stream", "private-invalid-sdp")
+	if failure != "invalid_sdp" {
+		t.Fatalf("unexpected offer failure category: %q", failure)
 	}
 }
 

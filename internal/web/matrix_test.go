@@ -183,7 +183,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 6 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 7 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
 			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {

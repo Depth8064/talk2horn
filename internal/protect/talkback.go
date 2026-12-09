@@ -51,6 +51,7 @@ type talkbackAuthorization struct {
 type TalkbackSetupError struct {
 	Stage      string
 	HTTPStatus int
+	ReasonCode string
 	detail     error
 }
 

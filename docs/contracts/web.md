@@ -408,6 +408,9 @@ local writes as proof of physical playback.
   well as `candidate:` form, including before the answer is applied. This is
   an implementation compatibility case within the existing experiment, not a
   new owner decision or evidence of hardware support.
+- Track selection accepts the exact livestream ID or the observed
+  `audio-stream.` namespace followed by that ID, not arbitrary suffix matches.
+  Offer failures report fixed categories rather than remote SDP or errors.
 
 ## Dependencies
 
@@ -671,6 +674,20 @@ unverified. On Windows amd64, `go test -race .\internal\protect -run
 TestWebRTC -count=3`, `make check`, and `make docs` passed after normalizing
 the SDP attribute prefix. A simulated peer received Opus using trickled
 SDP-attribute candidates absent from its answer.
+
+The operator's subsequent version-6 report reached the open placeholder
+channel and a livestream HTTP 200, but failed at `webrtc_offer` before sending
+audio. The report does not identify which offer step failed. A local
+inspection of the earlier native capture found the active audio track used
+`audio-stream.` followed by the returned livestream ID; the previous exact-ID
+comparison did not accept that form. This corrects the earlier assessment that
+the native IDs matched exactly. The report does not prove that this mismatch
+caused the operator's latest failure; physical playback remains unverified.
+After the compatibility change, on Windows amd64 `make check`, `make docs`
+and `go test -race .\internal\protect -run TestWebRTC -count=3` passed; the
+simulated peer received Opus with the prefixed ID and rejected an unrelated
+track with a sanitized category. An initial targeted matrix race test failed
+on RTP scheduling; an isolated rerun and the full check passed.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection
