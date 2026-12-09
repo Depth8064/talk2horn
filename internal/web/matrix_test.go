@@ -46,6 +46,11 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 		switch r.URL.Path {
 		case "/api/auth/login":
 			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "private-cookie", Path: "/"})
+		case "/api/ws/webrtc/local":
+			if encodings.Load() != 5 {
+				t.Error("WebRTC opened before all codecs and bitrates were encoded")
+			}
+			http.Error(w, "private-webrtc-body", http.StatusBadGateway)
 		case "/proxy/protect/api/talkback/speaker/private-id":
 			io.WriteString(w, `{"typeFmt":"aac","samplingRate":24000,"channels":1,"extra":"private-body"}`)
 		case "/proxy/protect/api/bootstrap":
@@ -158,7 +163,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			export := httptest.NewRecorder()
 			s.matrixReport(export, httptest.NewRequest("GET", "/protect/matrix-report", nil), auth.Session{})
 			var report matrixDiagnostics
-			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 5 || report.ReportVersion != 3 {
+			if export.Code != http.StatusOK || json.Unmarshal(export.Body.Bytes(), &report) != nil || len(report.Cases) != 6 || report.ReportVersion != 4 {
 				t.Fatalf("invalid report: %d %s", export.Code, export.Body.String())
 			}
 			for _, secret := range []string{"private-", s.store.Snapshot().Protect.Host, "device_id", "token=", "Cookie", "127.0.0.1"} {
@@ -176,7 +181,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 				}
 			}
 			for i, bitrate := range []int{64000, 48000} {
-				result := report.Cases[i]
+				result := report.Cases[i+1]
 				if result.Codec != "aac" || result.Transport != "websocket" || result.Bitrate != bitrate ||
 					result.StartupBuffer || result.InitialWaitMS != 0 {
 					t.Fatalf("unexpected AAC configuration: %+v", result)
@@ -184,7 +189,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 			}
 			seen := make(map[string]bool)
 			for _, result := range report.Cases {
-				key := fmt.Sprintf("%s/%d/%t/%d", result.Codec, result.Bitrate, result.StartupBuffer, result.InitialWaitMS)
+				key := fmt.Sprintf("%s/%s/%d/%t/%d", result.Codec, result.Transport, result.Bitrate, result.StartupBuffer, result.InitialWaitMS)
 				if seen[key] {
 					t.Fatal("matrix duplicated a configuration")
 				}
@@ -197,7 +202,13 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 				if response.Code != 200 || tokens.Load() != 2 || upgrades.Load() != 2 || opusRequests.Load() != 3 || report.Outcome != "completed" {
 					t.Fatalf("matrix did not execute all distinct cases: %d %d %d", response.Code, tokens.Load(), upgrades.Load())
 				}
-				for _, result := range report.Cases[:2] {
+				webrtcCase := report.Cases[0]
+				if webrtcCase.Codec != "opus" || webrtcCase.Transport != "webrtc" ||
+					webrtcCase.Bitrate != 48000 || webrtcCase.Outcome != "failed" ||
+					webrtcCase.SetupStage != "webrtc_bootstrap" || webrtcCase.SetupStatus != 502 {
+					t.Fatalf("missing WebRTC failure diagnostics: %+v", webrtcCase)
+				}
+				for _, result := range report.Cases[1:3] {
 					if result.Outcome != "failed" || result.CloseStatus == nil || *result.CloseStatus != 1000 ||
 						result.OpenedMS == nil || result.AfterOpenMS == nil || result.AuthMode != protect.TalkbackAuthSession404 ||
 						result.BootstrapStatus != 200 || result.TokenStatus != 404 {
@@ -205,7 +216,7 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 					}
 				}
 				totalPackets := 0
-				for i, opusCase := range report.Cases[2:] {
+				for i, opusCase := range report.Cases[3:] {
 					if opusCase.Codec != "opus" || opusCase.Transport != "rtp_udp" || opusCase.Outcome != "transmitted" ||
 						opusCase.Bitrate != []int{24000, 48000, 64000}[i] ||
 						opusCase.SetupStatus != http.StatusOK || opusCase.PacketsSent != opusCase.TotalPackets ||
@@ -219,10 +230,10 @@ func TestMatrixReportAndAuthenticationBoundary(t *testing.T) {
 				}
 			} else {
 				if response.Code != 502 || tokens.Load() != 2 || upgrades.Load() != 1 || opusRequests.Load() != 0 ||
-					report.Reason != "sign_in_required" || report.Cases[1].SetupStatus != 401 || s.signedIn {
+					report.Reason != "sign_in_required" || report.Cases[2].SetupStatus != 401 || s.signedIn {
 					t.Fatal("matrix continued after losing authentication")
 				}
-				for _, result := range report.Cases[2:] {
+				for _, result := range report.Cases[3:] {
 					if result.Outcome != "skipped" || result.Reason != "sign_in_required" || result.StartedAt != nil {
 						t.Fatal("remaining case was not explicitly skipped")
 					}

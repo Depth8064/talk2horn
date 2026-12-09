@@ -48,6 +48,7 @@ function monitorTone(form, resuming = false) {
           authorizing: 'Authorizing the audio session.',
           connecting: 'Opening the audio session.',
           arming: 'Audio session open; starting pre-roll.',
+          transport_ready: 'Audio transport ready; playback is unverified.',
           initial_wait: 'Experimental 400 ms initial wait.',
           between_cases: 'Pausing between matrix cases.',
           draining: 'All frames sent; allowing the audio session to drain.',
@@ -57,7 +58,7 @@ function monitorTone(form, resuming = false) {
         if (status.phase === 'sending') {
           const seconds = status.frames_sent * (status.codec === 'opus' ? 0.02 : 1024 / 24000);
           if (status.matrix) message = status.codec === 'opus'
-            ? 'Sending Opus RTP packets; playback is unverified.'
+            ? 'Sending Opus packets; playback is unverified.'
             : 'Sending AAC matrix audio; playback is unverified.';
           else if (status.level === 0) message = 'Sending silence (0% level).';
           else if (seconds < 0.9) message = 'Sending estimated leading silence.';
@@ -66,7 +67,7 @@ function monitorTone(form, resuming = false) {
         }
         if (message && status.notice) message += ` ${status.notice}`;
         if (message && status.matrix) message = status.matrix_case > 0
-          ? `Matrix case ${status.matrix_case} of 5. ${message}`
+          ? `Matrix case ${status.matrix_case} of 6. ${message}`
           : `Matrix preparation. ${message}`;
         setPhase(message ?? 'Audio test status unavailable.');
         bar.max = Math.max(status.total_frames, 1);

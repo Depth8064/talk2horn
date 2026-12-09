@@ -5,6 +5,7 @@
 !LICENSE.websocket
 !LICENSE.go-opus
 !LICENSE.simd
+!LICENSE.webrtc
 !Dockerfile
 !cmd/
 !cmd/**

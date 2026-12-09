@@ -37,6 +37,11 @@ type matrixCase struct {
 	TokenStatus        int        `json:"token_http_status"`
 	SetupStage         string     `json:"setup_stage,omitempty"`
 	SetupStatus        int        `json:"setup_http_status"`
+	WebRTCStage        string     `json:"webrtc_stage,omitempty"`
+	WebRTCBootstrap    int        `json:"webrtc_bootstrap_http_status,omitempty"`
+	WebRTCLivestream   int        `json:"webrtc_livestream_http_status,omitempty"`
+	WebRTCTalkback     int        `json:"webrtc_talkback_http_status,omitempty"`
+	WebRTCCleanupError bool       `json:"webrtc_cleanup_failed,omitempty"`
 	CloseStatus        *int       `json:"close_status"`
 	LastPhase          string     `json:"last_phase"`
 	MinWriteIntervalMS *int64     `json:"min_write_interval_ms"`
@@ -106,7 +111,9 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 }
 
 func newMatrixCases() []matrixCase {
-	cases := make([]matrixCase, 0, 5)
+	cases := make([]matrixCase, 0, 6)
+	cases = append(cases, matrixCase{Codec: "opus", Transport: "webrtc", Number: 1, Bitrate: 48000,
+		Outcome: "skipped", Reason: "not_reached"})
 	for _, bitrate := range []int{64000, 48000} {
 		cases = append(cases, matrixCase{Codec: "aac", Transport: "websocket", Number: len(cases) + 1, Bitrate: bitrate,
 			Outcome: "skipped", Reason: "not_reached"})
@@ -152,8 +159,8 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	report := matrixDiagnostics{
-		ReportVersion: 3, CapturedAt: time.Now().UTC(), Outcome: "completed",
-		Note:  "Five distinct configurations, not retries: two AAC WebSocket bitrates followed by three direct Opus RTP target bitrates using constrained variable bitrate. Opus/RTP is not WebRTC. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
+		ReportVersion: 4, CapturedAt: time.Now().UTC(), Outcome: "completed",
+		Note:  "Six distinct configurations, not retries: Opus/WebRTC first, two AAC WebSocket bitrates, then three direct Opus RTP target bitrates using constrained variable bitrate. Direct Opus/RTP is not WebRTC. WebRTC uses only the configured console's resolved addresses and no external STUN service. A non-authentication WebRTC talkback HTTP error is reported but does not stop transmission over an independently negotiated audio track; native playback was observed despite HTTP 500. Opus negotiation may leave the horn's talkback format selected as Opus; no automatic restore is attempted. Successful local frame/datagram writes do not prove remote receipt or audible playback. RTP transport-ready is a local UDP socket result, not a horn acknowledgement. Close status 1005 means an empty WebSocket close frame; -1 means unavailable. Write intervals include host scheduling.",
 		Level: level, Duration: 1, SampleRate: audio.SampleRate, Channels: 1,
 		RTPClockRate: audio.OpusClockRate,
 		OpusPacketMS: int(audio.OpusFrameDuration / time.Millisecond),
@@ -200,7 +207,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 		data.Error = "Unable to encode the matrix report."
 		status = http.StatusInternalServerError
 	} else {
-		data.Notice = "Five-case audio diagnostic finished. Review and copy or download its sanitized report. Completed cases indicate local transmission only, not audible playback."
+		data.Notice = "Six-case audio diagnostic finished. Review and copy or download its sanitized report. Completed cases indicate local transmission only, not audible playback."
 		if report.Outcome != "completed" {
 			data.Error = "Matrix ended early: " + report.Reason + ". Remaining cases are marked skipped in the report."
 			status = http.StatusBadGateway
@@ -327,6 +334,12 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		progressCallback := func(progress protect.ToneProgress) {
 			now := time.Now()
 			result.LastPhase = progress.Phase
+			if result.Transport == "webrtc" && progress.Stage != "" {
+				result.WebRTCStage = progress.Stage
+			}
+			if progress.Stage == "webrtc_cleanup_failed" {
+				result.WebRTCCleanupError = true
+			}
 			if progress.AuthMode != "" {
 				result.AuthMode = progress.AuthMode
 			}
@@ -337,6 +350,12 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 				result.TokenStatus = progress.HTTPStatus
 			case "opus_endpoint":
 				result.SetupStage, result.SetupStatus = progress.Stage, progress.HTTPStatus
+			case "webrtc_bootstrap":
+				result.WebRTCBootstrap = progress.HTTPStatus
+			case "webrtc_livestream":
+				result.WebRTCLivestream = progress.HTTPStatus
+			case "webrtc_talkback":
+				result.WebRTCTalkback = progress.HTTPStatus
 			}
 			if progress.Phase == "arming" || progress.Phase == "transport_ready" {
 				opened = now
@@ -377,7 +396,9 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 			s.mu.Unlock()
 		}
 		var testErr error
-		if isOpus {
+		if result.Transport == "webrtc" {
+			testErr = client.TestWebRTCTone(ctx, operation.deviceID, frames, progressCallback)
+		} else if isOpus {
 			testErr = client.TestOpusTone(ctx, operation.deviceID, operation.deviceHost, frames, progressCallback)
 		} else {
 			testErr = client.TestToneWithOptions(ctx, operation.deviceID, frames,
@@ -397,6 +418,17 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 			var closed *protect.TalkbackClosedError
 			if errors.As(testErr, &setup) {
 				result.Reason, result.SetupStage, result.SetupStatus = "setup_failed", setup.Stage, setup.HTTPStatus
+				if result.Transport == "webrtc" {
+					result.WebRTCStage = setup.Stage
+				}
+				switch setup.Stage {
+				case "webrtc_bootstrap":
+					result.WebRTCBootstrap = setup.HTTPStatus
+				case "webrtc_livestream":
+					result.WebRTCLivestream = setup.HTTPStatus
+				case "webrtc_talkback":
+					result.WebRTCTalkback = setup.HTTPStatus
+				}
 			}
 			if errors.As(testErr, &closed) {
 				result.Reason = "peer_closed"
