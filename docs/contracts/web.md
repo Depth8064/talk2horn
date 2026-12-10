@@ -413,8 +413,10 @@ local writes as proof of physical playback.
   Offer failures report fixed categories rather than remote SDP or errors.
 - Data-channel failures report fixed failure and channel categories and
   negotiation milestones, without including message contents or identifiers.
-  Invalid messages remain errors; this diagnostic does not authorize ignoring
-  unframed or malformed input.
+  Malformed input remains an error; incomplete frames are buffered within a
+  bounded per-channel decoder until completed or the operation ends.
+- A complete response header is processed before a following split body, so
+  authentication errors stop the batch without waiting for that body.
 
 ## Dependencies
 
@@ -705,6 +707,20 @@ in isolation, and `make check` passed with `GOFLAGS=-p=1` to serialize Go
 packages. `make docs` passed. Horn playback remains unverified.
 The final milestone-field rename was followed by focused WebRTC and matrix
 report race tests.
+
+The operator's version-8 report showed an invalid framed API message after the
+answer and talkback request were queued. No WebRTC audio was sent. In the
+earlier native capture, a talkback response header and body-frame header arrived
+in one data-channel message, with the declared body in the next message.
+The prior decoder rejected that split. This is a plausible explanation for the
+report, not proof that the operator's message was identical.
+On Windows amd64, `GOFLAGS=-p=1 make check` passed before the final
+header-validation refactor; afterward `go test -race .\internal\protect -run
+TestWebRTC -count=3` and `make docs` passed. A simulated split talkback 500
+reached Opus transmission; split 401/403 responses stopped without audio.
+With `GOARCH=386 CGO_ENABLED=0`, `go test .\internal\protect -run
+TestWebRTCFrameDecoderBoundsAndCallback -count=1` also passed on Windows.
+Physical horn playback remains unverified.
 
 Executed 2026-12-02 on Windows amd64: `make check`, `make check-workflows`,
 `make check-security`, and `make docs` passed. Desktop/mobile browser inspection
