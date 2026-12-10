@@ -497,6 +497,24 @@ for the body; never delay or block audio beyond that.
   text, identifiers or addresses in progress, logs or UI.
 - A late or missing body does not fail the test.
 
+### WEB-016: Doorbell-Style Talkback Stream
+
+The owner chose on 2026-12-10 to align the WebRTC handshake with the doorbell
+reference, as an experiment to find why the horn is silent. After the first
+stream is negotiated, request a second livestream on channel 2 and use its
+stream ID as the talkback `msId`; if it fails or times out (3 seconds), keep
+using the first stream's ID. When the talkback response carries its own stream
+ID, answer the follow-up media offer (bounded wait of 2 seconds) and bind the
+same audio track to the matching transceiver in addition to the first stream.
+Cleanup removes every distinct stream. Authentication failures still stop the
+test. This is unverified against hardware.
+
+#### Acceptance Cases
+
+- A simulated doorbell-style peer receives talkback with the second stream's
+  ID, audio on two tracks, and removal of all three stream IDs.
+- Without a second stream or talkback stream ID, behavior matches WEB-015.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -738,6 +756,11 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-016, 2026-12-10 on Windows amd64: `GOFLAGS=-p=1 make check` passed and
+`go test -race ./internal/protect -run TestWebRTCTone -skip ThirtySeconds
+-count=3` passed against a simulated doorbell-style peer. Horn behavior is
+unverified.
 
 WEB-015, 2026-12-10 on Windows amd64: `go test -race .\internal\protect -run
 WebRTC -skip ThirtySeconds -count=2` passed, and the 30-second test passed in

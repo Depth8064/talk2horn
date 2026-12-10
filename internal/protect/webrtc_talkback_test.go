@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,7 +25,7 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if testing.Short() {
 		t.Skip("WebRTC integration requires local UDP and real-time pacing")
 	}
-	for _, mode := range []string{"matching_track", "unauthorized_split", "forbidden_split", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
+	for _, mode := range []string{"matching_track", "doorbell", "unauthorized_split", "forbidden_split", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
 		t.Run(mode, func(t *testing.T) {
 			testWebRTCToneNegotiation(t, mode)
 		})
@@ -48,7 +49,9 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	defer cancel()
 	packets := make(chan struct{}, 10)
 	var received atomic.Int32
-	removed := make(chan struct{}, 1)
+	removed := make(chan struct{}, 8)
+	var removedIDs, receivingStreams sync.Map
+	talkbackPaths := make(chan string, 4)
 	serverErrors := make(chan error, 10)
 	fail := func(err error) {
 		select {
@@ -71,6 +74,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 					return
 				}
 				received.Add(1)
+				receivingStreams.Store(track.SSRC(), true)
 				select {
 				case packets <- struct{}{}:
 				default:
@@ -100,7 +104,8 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						Type string `json:"type"`
 						MSID string `json:"msid"`
 					}
-					if json.Unmarshal(frame.payload, &message) == nil && message.Type == "remove" && message.MSID == "stream-id" {
+					if json.Unmarshal(frame.payload, &message) == nil && message.Type == "remove" {
+						removedIDs.Store(message.MSID, true)
 						removed <- struct{}{}
 						continue
 					}
@@ -132,9 +137,21 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						return
 					}
 					status := 200
+					msid := "stream-id"
+					isSecond := strings.Contains(request.Path, "channel=2")
+					if isSecond {
+						if mode == "doorbell" {
+							msid = "second-id"
+						} else {
+							status = 404
+						}
+					}
 					if strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/talkback?") {
+						talkbackPaths <- request.Path
 						status = 500
-						if mode == "unauthorized_split" {
+						if mode == "doorbell" {
+							status, msid = 200, "talk-id"
+						} else if mode == "unauthorized_split" {
 							status = 401
 						} else if mode == "forbidden_split" {
 							status = 403
@@ -159,7 +176,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						}
 						continue
 					}
-					bodyFrame, _ := encodeWebRTCFrame(webRTCFrameBody, webRTCFormatJSON, []byte(`{"msid":"stream-id"}`))
+					bodyFrame, _ := encodeWebRTCFrame(webRTCFrameBody, webRTCFormatJSON, []byte(`{"msid":"`+msid+`"}`))
 					if err := channel.Send(append(headerFrame, bodyFrame...)); err != nil {
 						fail(err)
 						return
@@ -184,10 +201,13 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						fail(err)
 						return
 					}
-					if mode != "matching_track" && mode != "long_tone" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
+					if isSecond {
 						return
 					}
-					streamID := "audio-stream.stream-id"
+					if mode != "matching_track" && mode != "doorbell" && mode != "long_tone" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
+						return
+					}
+					streamID := "audio-stream." + msid
 					if mode == "unrelated_track" {
 						streamID = "audio-stream.private-other"
 					}
@@ -331,7 +351,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	var sent int
 	var bootstrap *WebRTCBootstrapDiagnostics
 	var bodyCategory string
-	if mode != "long_tone" {
+	if mode != "long_tone" && mode != "doorbell" {
 		frames = frames[:3]
 	}
 	err = client.TestWebRTCTone(ctx, "device", frames, func(progress ToneProgress) {
@@ -383,7 +403,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		}
 		return
 	}
-	if mode != "matching_track" && mode != "long_tone" {
+	if mode != "matching_track" && mode != "long_tone" && mode != "doorbell" {
 		var setup *TalkbackSetupError
 		if !errors.As(err, &setup) || setup.Stage != "webrtc_channels" || setup.WebRTCChannels == nil {
 			t.Fatalf("missing channel diagnostics: %v", err)
@@ -413,6 +433,36 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	}
 	if mode == "long_tone" && (sent != 1560 || received.Load() < 1500) {
 		t.Fatalf("long tone sent %d packets and peer received %d", sent, received.Load())
+	}
+	if mode == "doorbell" {
+		if status != 200 || bodyCategory != "stream_id" {
+			t.Fatalf("talkback response not reported: %d %q", status, bodyCategory)
+		}
+		select {
+		case path := <-talkbackPaths:
+			if !strings.Contains(path, "msId=second-id") {
+				t.Fatalf("talkback did not use the second stream: %s", path)
+			}
+		default:
+			t.Fatal("talkback was not requested")
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		lastState := ""
+		for time.Now().Before(deadline) {
+			talk := false
+			streams := 0
+			receivingStreams.Range(func(_, _ any) bool { streams++; return true })
+			talk = streams >= 2
+			_, second := removedIDs.Load("second-id")
+			_, talkRemoved := removedIDs.Load("talk-id")
+			_, first := removedIDs.Load("stream-id")
+			lastState = fmt.Sprintf("streams=%d second=%v talkRemoved=%v first=%v", streams, second, talkRemoved, first)
+			if talk && second && talkRemoved && first {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("talkback stream did not receive audio or streams were not all removed: " + lastState)
 	}
 	if status != 500 || bodyCategory != "error" {
 		t.Fatalf("talkback response not reported: %d %q", status, bodyCategory)
@@ -471,7 +521,7 @@ func TestWebRTCTrackMatches(t *testing.T) {
 }
 
 func TestWebRTCOfferFailureIsSanitized(t *testing.T) {
-	_, failure := answerWebRTCOffer(nil, nil, nil, nil, "private-stream", "private-invalid-sdp")
+	_, failure := answerWebRTCOffer(nil, nil, nil, nil, "private-stream", "private-invalid-sdp", false)
 	if failure != "invalid_sdp" {
 		t.Fatalf("unexpected offer failure category: %q", failure)
 	}
