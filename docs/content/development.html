@@ -39,53 +39,35 @@ credentials. Go tests separately cover bootstrap restrictions and restart persis
 configuration tests and handler tests near the implementation. For an individual
 package, run <code>go test -race ./internal/web</code>.</p>
 <h2>Dependencies and updates</h2>
-<p>The AAC matrix cases invoke FFmpeg as a bounded subprocess; Docker packages
-minimal source-built FFmpeg separately. Native audio development requires FFmpeg on PATH.
+<p>The local AAC encoder self-check invokes FFmpeg as a bounded subprocess;
+Docker packages minimal source-built FFmpeg separately. Native self-checks
+require FFmpeg on PATH.
 <code>go run ./cmd/server -check-audio</code> validates encoding without contacting
 Protect. The decoded-level/fade test skips explicitly when FFmpeg is unavailable;
 container publication checks the packaged encoder under its restricted runtime.
-Authenticated talkback uses the maintained <code>github.com/coder/websocket</code>
-client with the existing console TLS and no-redirect policy. For AAC matrix
-cases, a separate streaming
-HTTP client sends a fresh Protect token in the query, X-Token header and TOKEN
-cookie, with console Origin but without the REST cookie jar, CSRF header or
-whole-request timeout. Each AAC case first uses the signed-in REST session
-to GET bootstrap for CSRF and POST <code>/proxy/protect/api/auth/token</code>.
-Responses are bounded. Only token POST 404 after successful bootstrap selects
-the current session TOKEN cookie plus console Origin, with only the speaker ID
-in the query and no X-Token header. Minted-token authentication retains its
-query/header/cookie handshake. The 404 compatibility path retains a
-logged warning and visible compatibility notice. All other authorization
-failures stop; audio is never replayed. Typed setup errors distinguish bootstrap,
-token and WebSocket stages with HTTP status. Server logs use an in-memory attempt
-number, phase changes, authentication mode, frame totals, elapsed time and numeric
-close status (-1 means unavailable; 1005 means empty close frame), without
-credentials or raw remote messages. Never log token-bearing
-URLs. REST requests retain their 10-second bound;
-a 15-second dial context and the overall operation deadline also bound setup.
-Speaker mode is read-only cached inventory metadata, not changed by tests.</p>
+Authenticated WebRTC talkback uses the maintained
+<code>github.com/coder/websocket</code> client with the existing console TLS and
+no-redirect policy. It bootstraps signaling from the signed-in Protect session,
+uses no external STUN and accepts remote ICE addresses only when resolved from
+the configured console. Failures are categorized without logging signaling
+contents, identifiers or addresses. Speaker mode is read-only cached inventory
+metadata, not changed by tests.</p>
 <p>The Docker FFmpeg source URL/checksum and enabled components require manual
 upstream security review; Dependabot does not manage these source pins. Image
 scanning does not prove vulnerability coverage of custom statically linked C
 components. Retain the bundled FFmpeg source/build recipe and musl notices when
 redistributing. Native release archives include the WebSocket, go-opus, SIMD and WebRTC
 license notices.</p>
-<p>The explicit six-case diagnostic matrix shares the single-horn reservation
-and Stop control. It encodes all one-second AAC and Opus tones before streaming,
-then tries Opus/WebRTC, 64/48 kbps AAC over WebSocket and 24/48/64 kbps direct
-Opus/RTP. WebRTC uses only resolved console addresses and no external STUN.
-It is a hardware-unverified experiment. The adjustable single-tone test uses
-the same 48 kbps Opus/WebRTC path with a 50-second overall limit and separate
-format-change confirmation. Matrix JSON is cached in memory and available through
-authenticated <code>GET /protect/matrix-report</code>; download does not rerun
-tests. Fixtures exercise unique cases, safe report fields, authentication loss,
-RTP and WebRTC transmission and cancellation without contacting real hardware. The Opus
-negotiation may leave the horn's talkback format selected as Opus, with no
-automatic restore. Completed batch/transport states never establish audible
-playback.</p>
-<p>Descriptor checks leave Protect's format settings unchanged. Single-tone and
-matrix Opus negotiations are explicitly acknowledged experiments and may change
-the selected talkback format. Speaker mode remains
+<p>The adjustable single-tone test uses 48 kbps Opus/WebRTC with a 50-second
+overall limit and separate format-change confirmation. WebRTC uses only
+resolved console addresses and no external STUN. Fixtures exercise signaling,
+authentication, packet transmission and cancellation without contacting real
+hardware. The negotiation may leave the horn's talkback format selected as
+Opus; there is no automatic restore. Local transmission does not establish
+audible playback.</p>
+<p>Descriptor checks leave Protect's format settings unchanged. Opus
+negotiation is an explicitly acknowledged experiment and may change the
+selected talkback format. Speaker mode remains
 read-only cached inventory metadata and is not changed by the tests.</p>
 <p>The service uses the maintained stable <code>go.yaml.in/yaml/v3</code> module
 for private settings; v4 was still prerelease during selection.

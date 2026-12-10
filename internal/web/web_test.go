@@ -121,9 +121,9 @@ func TestBootstrapAndRestart(t *testing.T) {
 	}, nil); got.Code != 422 {
 		t.Fatal("bootstrap password reused as replacement")
 	}
-	for _, path := range []string{"/", "/protect/tone-status", "/protect/matrix-report", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles", "/protect/audio-descriptor", "/protect/test-matrix"} {
+	for _, path := range []string{"/", "/protect/tone-status", "/settings/protect", "/protect/sign-in", "/protect/discover", "/protect/find-consoles", "/protect/audio-descriptor"} {
 		method := "GET"
-		if path != "/" && path != "/protect/tone-status" && path != "/protect/matrix-report" {
+		if path != "/" && path != "/protect/tone-status" {
 			method = "POST"
 		}
 		if got := b.request(method, path, nil, nil); got.Header().Get("Location") != "/password" {
@@ -180,6 +180,18 @@ func TestMutationAndSessionBoundaries(t *testing.T) {
 	b.cookie = old
 	if got := b.request("GET", "/", nil, nil); got.Header().Get("Location") != "/login" {
 		t.Fatal("logout token reusable")
+	}
+}
+
+func TestRetiredMatrixRoutesAreNotRegistered(t *testing.T) {
+	b := newBrowser(t)
+	b.unlock()
+	token := csrf(t, b.request("GET", "/", nil, nil))
+	if got := b.request("POST", "/protect/test-matrix", url.Values{"csrf": {token}}, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("retired matrix endpoint returned %d", got.Code)
+	}
+	if got := b.request("GET", "/protect/matrix-report", nil, nil); got.Code != http.StatusNotFound {
+		t.Fatalf("retired matrix report returned %d", got.Code)
 	}
 }
 
