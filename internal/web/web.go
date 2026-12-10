@@ -831,7 +831,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	s.logger.Info("horn audio test started", "attempt", operation.attempt, "phase", "preparing", "codec", "opus", "transport", "webrtc")
 	frames, err := s.encodeOpusTone(encodeCtx, options)
 	encodeCancel()
-	talkbackStatus := 0
+	talkbackStatus, talkbackBody := 0, ""
 	if err == nil {
 		s.mu.Lock()
 		if !operation.stopped {
@@ -843,6 +843,10 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		err = s.webRTCTone(ctx, client, deviceID, frames, func(progress protect.ToneProgress) {
 			s.mu.Lock()
 			previous := operation.phase
+			if progress.Stage == "webrtc_talkback_body" && progress.TalkbackBody != "" {
+				talkbackBody = progress.TalkbackBody
+				s.logger.Info("horn WebRTC talkback response", "attempt", operation.attempt, "body_category", talkbackBody)
+			}
 			if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
 				talkbackStatus = progress.HTTPStatus
 			}
@@ -875,7 +879,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	data.ToneDeviceID, data.ToneLevel, data.ToneDuration = deviceID, options.LevelPercent, options.DurationSeconds
 	status := http.StatusOK
 	logFields := []any{"attempt", operation.attempt, "phase", phase, "codec", "opus",
-		"packets_sent", framesSent, "elapsed_ms", time.Since(started).Milliseconds(), "talkback_http_status", talkbackStatus}
+		"packets_sent", framesSent, "elapsed_ms", time.Since(started).Milliseconds(), "talkback_http_status", talkbackStatus, "talkback_body_category", talkbackBody}
 	if stopped && (errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled)) {
 		s.logger.Info("horn audio test stopped", logFields...)
 		data.ToneResult = "stopped"
@@ -902,7 +906,11 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 		data.Notice = "Test tone transmitted and audio transport closed. Confirm whether you heard it; transmission does not prove audible playback."
 	}
 	if talkbackStatus != 0 && (talkbackStatus < 200 || talkbackStatus >= 300) {
-		data.Notice = strings.TrimSpace(fmt.Sprintf("WebRTC talkback returned HTTP %d; the separately negotiated audio track may still transmit. ", talkbackStatus) + data.Notice)
+		notice := fmt.Sprintf("WebRTC talkback returned HTTP %d", talkbackStatus)
+		if talkbackBody != "" {
+			notice += " (response: " + strings.ReplaceAll(talkbackBody, "_", " ") + ")"
+		}
+		data.Notice = strings.TrimSpace(notice + "; the separately negotiated audio track may still transmit. " + data.Notice)
 	}
 	s.render(w, r, data, status)
 }

@@ -30,6 +30,8 @@ type ToneProgress struct {
 	Stage           string
 	HTTPStatus      int
 	WebRTCBootstrap *WebRTCBootstrapDiagnostics
+	// TalkbackBody is a fixed category of the talkback response body, never its text.
+	TalkbackBody string
 }
 
 type ToneTransportOptions struct {

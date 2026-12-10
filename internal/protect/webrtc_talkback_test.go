@@ -330,6 +330,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	var status int
 	var sent int
 	var bootstrap *WebRTCBootstrapDiagnostics
+	var bodyCategory string
 	if mode != "long_tone" {
 		frames = frames[:3]
 	}
@@ -339,6 +340,9 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		}
 		if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
 			status = progress.HTTPStatus
+		}
+		if progress.TalkbackBody != "" {
+			bodyCategory = progress.TalkbackBody
 		}
 		if progress.WebRTCBootstrap != nil {
 			bootstrap = progress.WebRTCBootstrap
@@ -410,8 +414,8 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	if mode == "long_tone" && (sent != 1560 || received.Load() < 1500) {
 		t.Fatalf("long tone sent %d packets and peer received %d", sent, received.Load())
 	}
-	if status != 500 {
-		t.Fatalf("talkback response not reported: %d", status)
+	if status != 500 || bodyCategory != "error" {
+		t.Fatalf("talkback response not reported: %d %q", status, bodyCategory)
 	}
 	if bootstrap == nil || !bootstrap.AnswerReceived || !bootstrap.AnswerApplied ||
 		!bootstrap.PlaceholderOpen || bootstrap.Failure != "" || bootstrap.Rejected != 1 ||
@@ -428,6 +432,23 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	case <-removed:
 	case <-ctx.Done():
 		t.Fatal("WebRTC stream was not removed")
+	}
+}
+
+func TestWebRTCTalkbackBodyCategory(t *testing.T) {
+	for body, want := range map[string]string{
+		"":                                "empty",
+		" \n":                             "empty",
+		`{"error":"filterAddr required"}`: "filter_addr_required",
+		"FilterAddr is required":          "filter_addr_required",
+		`{"msid":"private"}`:              "stream_id",
+		`{"error":"private-error"}`:       "error",
+		`{"other":1}`:                     "json",
+		"private plain text":              "other",
+	} {
+		if got := webRTCTalkbackBodyCategory([]byte(body)); got != want {
+			t.Errorf("%q: got %q, want %q", body, got, want)
+		}
 	}
 }
 
