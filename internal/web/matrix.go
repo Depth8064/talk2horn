@@ -74,7 +74,7 @@ type matrixDiagnostics struct {
 	Cases            []matrixCase                `json:"cases"`
 }
 
-func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options audio.ToneOptions, startupBuffer, matrix bool) (*protect.Client, *toneSession, error) {
+func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options audio.ToneOptions, matrix bool) (*protect.Client, *toneSession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.PostForm.Get("connection_generation") != strconv.FormatUint(s.connectionGeneration, 10) {
@@ -105,7 +105,7 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 	s.toneAttempts++
 	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
 		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent,
-		startupBuffer: startupBuffer, matrix: matrix, attempt: s.toneAttempts, deviceHost: deviceHost, codec: "aac"}
+		matrix: matrix, attempt: s.toneAttempts, deviceHost: deviceHost, codec: "opus"}
 	s.tone = operation
 	if matrix {
 		s.matrixDeviceID, s.matrixJSON = "", ""
@@ -154,7 +154,7 @@ func (s *server) testMatrix(w http.ResponseWriter, r *http.Request, session auth
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 50*time.Second)
 	defer cancel()
-	client, operation, err := s.beginTone(r, cancel, options, false, true)
+	client, operation, err := s.beginTone(r, cancel, options, true)
 	if err != nil {
 		data := s.data(session)
 		data.Error = err.Error()
@@ -403,7 +403,9 @@ func (s *server) runMatrix(ctx context.Context, client *protect.Client, operatio
 		}
 		var testErr error
 		if result.Transport == "webrtc" {
-			testErr = client.TestWebRTCTone(ctx, operation.deviceID, frames, progressCallback)
+			caseCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			testErr = s.webRTCTone(caseCtx, client, operation.deviceID, frames, progressCallback)
+			cancel()
 		} else if isOpus {
 			testErr = client.TestOpusTone(ctx, operation.deviceID, operation.deviceHost, frames, progressCallback)
 		} else {

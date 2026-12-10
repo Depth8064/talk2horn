@@ -103,33 +103,26 @@ an audio stream or changing device settings. The result shows HTTP status and
 reported codec, sample rate, channels, input transport, UDP port and sample depth;
 missing fields say <strong>Not reported</strong>. This is the NVR-facing
 descriptor, not proof of playback or necessarily the horn's native codec.
-It does not change the 24 kHz AAC-LC test encoder.</p>
+It does not change the 24 kHz Opus single-tone test encoder.</p>
 <p>A 404 means the endpoint or device is unavailable; no format is inferred.
 A 401/403 requires signing in to Protect again. Malformed, oversized and network
 failures are explicit. No automatic retry or sign-in is performed. Copy only
 these displayed status/format fields when investigating; remote bodies and tokens
 are never shown. The result is transient and is not included in cached inventory
 exports. Diagnostic checks and audio tests cannot run concurrently.</p>
-<p>For a controlled startup comparison, explicitly select
-<strong>Send first 10 frames immediately (startup buffer experiment)</strong>
-before confirming the audio test. It is unchecked by default. This preloads up
-to ten existing leading-silence AAC frames (about 427 ms of audio), then resumes
-normal pacing. It does not add an idle wait, change codec/authentication/settings
-or retry a failed stream. Closure allows the queued audio to drain; Stop may
-leave buffered sound briefly audible. The choice is retained on the result and
-identified in attempt logs as <code>startup_buffer_frames</code> (0 or 10).
-Start at a low level with the area clear; compare outcome, frames sent and logs
-against an unchecked test. This is an experiment, not a confirmed fix.</p>
 <p>An adopted <strong>AI Horn Speaker</strong> in the speakers collection offers
 <strong>Play test tone</strong>. Lower its volume in Protect and check
-that the surrounding area is safe first, then check the sound confirmation.
+that the surrounding area is safe first, then check the sound and Opus format
+confirmations.
 Choose a digital peak level from 0% (silence) to 100% and a duration from 1
 to 30 seconds; defaults are 1% and one second. The 440 Hz tone has fades and
-900 ms of leading silence, which starts streaming immediately after the audio
-WebSocket opens rather than waiting with no data. This is the amplifier warm-up
+900 ms of leading silence. Like the matrix's first case, it uses 48 kbps
+Opus over WebRTC, sending 20 ms packets. This is an amplifier warm-up
 interval, not a device-ready acknowledgement. Start low and increase gradually: 100% can be very loud and
 digital level does not determine physical loudness. Saved volume and alarms are not
-changed. Camera playback is not offered.</p>
+changed. Camera playback is not offered. Protect may leave the talkback format
+set to Opus; no automatic restore is attempted. A talkback HTTP error is shown
+even if the separately negotiated audio track transmits.</p>
 <h3>One-button diagnostic matrix</h3>
 <p>Expand <strong>Six-case AAC and Opus diagnostic matrix</strong> on the selected horn,
 choose a low digital level (default 1%), confirm up to six sound tests, and
@@ -170,45 +163,21 @@ surrounding silence. The timeline is based on frames sent, not on sound heard at
 the horn; encoding, network and device buffering can shift playback. Completion,
 stop and errors are shown on the horn card. Without JavaScript, the result appears
 after the request finishes.</p>
-<p>If the audio WebSocket closes unexpectedly, the error shows its numeric close
-code when available and how many audio frames were sent. Code 4403 may indicate
-missing speaker live/talkback permissions; other causes and firmware behavior
-are possible. A missing close code can indicate an interrupted connection.
-The console's untrusted close reason is not displayed.</p>
-<p>The Docker image includes FFmpeg. Native installations need <code>ffmpeg</code>
-on PATH with the AAC encoder and audio filters. Run
+<p>The Docker image includes FFmpeg for the AAC matrix cases. Native installations
+need <code>ffmpeg</code> on PATH with the AAC encoder and audio filters. Run
 <code>go run ./cmd/server -check-audio</code> to check local encoding without
-contacting Protect or emitting sound. The private WebSocket path is
-firmware-dependent; failures are surfaced rather than retried automatically.
-Each explicit test uses the signed-in session to refresh Protect CSRF and request
-a separate Protect token. Talkback sends that token in its query, X-Token header
-and TOKEN cookie, with console Origin but without REST CSRF or unrelated cookies.
-If bootstrap succeeds but the separate token endpoint returns HTTP 404,
-the test uses the current session TOKEN cookie and console Origin, without a
-<code>token</code> query or <code>X-Token</code> header. This cookie-only
-compatibility path does not change the minted-token handshake. A warning
-appears in live progress, the final result and logs; it is not proof of playback.
-Bootstrap failures and all other token failures stop before opening the horn.
-A 401/403 requires signing in again and explicitly
-restarting the test. Tokens and token-bearing URLs are not shown in errors.
-Audio remains 24 kHz mono AAC-LC; tests do not change speaker mode.
-Its WebSocket handshake can take up to 15 seconds,
-within the overall 50-second test limit; Stop also cancels a pending connection.
+contacting Protect or emitting sound. The single-tone WebRTC path is
+firmware-dependent, uses only configured-console addresses and no external STUN,
+and does not retry failures. A 401/403 requires signing in again and explicitly
+restarting the test. Credentials and signaling contents are not shown in errors.
+The overall test limit is 50 seconds; Stop also cancels a pending connection.
 SIP and live paging remain unimplemented.</p>
 <h3>Audio attempt logs</h3>
 <p>Each accepted test gets an in-memory attempt number (reset on restart).
 Failures show it in the UI. Keep <code>APP_LOG_LEVEL=info</code> (the default)
-to include start/progress/success logs; compatibility warnings and failures use
-warning level. Logs distinguish <code>stage=bootstrap</code>
-(GET bootstrap), <code>stage=token</code> (POST Protect auth/token), and
-<code>stage=websocket</code> (audio upgrade), with HTTP status when available.
-Authorization selection logs <code>auth_mode=protect_token</code> or
-<code>auth_mode=session_cookie_404</code>. Start, phase changes and final results
-include the attempt number; results include successful frame writes and elapsed
-milliseconds. The numeric <code>close_status</code> uses -1 for no parsed close
-status and 1005 for an empty close frame; these are library sentinels, not
-peer-sent codes. Other values report the close code, never the untrusted close
-reason. No per-frame log flood is produced.</p>
+to include start/progress/success logs; failures use warning level. Single-tone
+logs identify WebRTC stages and HTTP statuses, attempt number, successful packet
+writes and elapsed milliseconds. No per-packet log flood is produced.</p>
 <pre><code>docker compose logs --since=5m app
 # Or, when not using Compose:
 docker logs --since=5m your-container-name</code></pre>

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,11 +31,23 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	}
 }
 
+func TestWebRTCToneThirtySeconds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("WebRTC integration requires local UDP and real-time pacing")
+	}
+	testWebRTCToneNegotiation(t, "long_tone")
+}
+
 func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	timeout := 15 * time.Second
+	if mode == "long_tone" {
+		timeout = 50 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	packets := make(chan struct{}, 10)
+	var received atomic.Int32
 	removed := make(chan struct{}, 1)
 	serverErrors := make(chan error, 10)
 	fail := func(err error) {
@@ -57,6 +70,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 				if _, _, err := track.ReadRTP(); err != nil {
 					return
 				}
+				received.Add(1)
 				select {
 				case packets <- struct{}{}:
 				default:
@@ -170,7 +184,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						fail(err)
 						return
 					}
-					if mode != "matching_track" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
+					if mode != "matching_track" && mode != "long_tone" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
 						return
 					}
 					streamID := "audio-stream.stream-id"
@@ -305,13 +319,24 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	if err := client.SignIn(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	frames, err := audio.OpusTone(ctx, audio.ToneOptions{LevelPercent: 1, DurationSeconds: 1})
+	duration := 1
+	if mode == "long_tone" {
+		duration = 30
+	}
+	frames, err := audio.OpusTone(ctx, audio.ToneOptions{LevelPercent: 1, DurationSeconds: duration})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var status int
+	var sent int
 	var bootstrap *WebRTCBootstrapDiagnostics
-	err = client.TestWebRTCTone(ctx, "device", frames[:3], func(progress ToneProgress) {
+	if mode != "long_tone" {
+		frames = frames[:3]
+	}
+	err = client.TestWebRTCTone(ctx, "device", frames, func(progress ToneProgress) {
+		if progress.Phase == "sending" {
+			sent = progress.FramesSent
+		}
 		if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
 			status = progress.HTTPStatus
 		}
@@ -354,7 +379,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		}
 		return
 	}
-	if mode != "matching_track" {
+	if mode != "matching_track" && mode != "long_tone" {
 		var setup *TalkbackSetupError
 		if !errors.As(err, &setup) || setup.Stage != "webrtc_channels" || setup.WebRTCChannels == nil {
 			t.Fatalf("missing channel diagnostics: %v", err)
@@ -381,6 +406,9 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mode == "long_tone" && (sent != 1560 || received.Load() < 1500) {
+		t.Fatalf("long tone sent %d packets and peer received %d", sent, received.Load())
 	}
 	if status != 500 {
 		t.Fatalf("talkback response not reported: %d", status)
