@@ -23,7 +23,7 @@ import (
 	"github.com/pion/webrtc/v4/pkg/media"
 )
 
-const webRTCCaseTimeout = 20 * time.Second
+const webRTCToneTimeout = 50 * time.Second
 
 type webRTCEvent struct {
 	channel string
@@ -104,7 +104,7 @@ func (c *Client) TestWebRTCTone(ctx context.Context, deviceID string, frames [][
 	if deviceID == "" || len(deviceID) > 256 {
 		return errors.New("select a valid discovered horn")
 	}
-	ctx, cancel := context.WithTimeout(ctx, webRTCCaseTimeout)
+	ctx, cancel := context.WithTimeout(ctx, webRTCToneTimeout)
 	defer cancel()
 	progress := func(phase, stage string, status, sent int) {
 		if report != nil {
@@ -781,6 +781,7 @@ func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *
 	start := time.Now()
 	var drift time.Duration
 	var lastWrite time.Time
+	driftLimit := maxOpusSchedulingDrift + time.Duration(max(0, len(frames)-110))*10*time.Millisecond
 	for i, frame := range frames {
 		deadline := start.Add(time.Duration(i) * audio.OpusFrameDuration)
 		if !lastWrite.IsZero() && deadline.Before(lastWrite.Add(audio.OpusFrameDuration)) {
@@ -796,7 +797,7 @@ func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *
 			}
 			start, drift = start.Add(late), drift+late
 		}
-		if drift > maxOpusSchedulingDrift {
+		if drift > driftLimit {
 			return errors.New("WebRTC audio test stopped after excessive scheduling drift")
 		}
 		if peer.ConnectionState() != webrtc.PeerConnectionStateConnected {

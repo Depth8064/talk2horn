@@ -159,6 +159,9 @@ func matrixFixture(t *testing.T, failToken int32) (*server, *atomic.Int32, *atom
 			encodings.Add(1)
 			return audio.OpusToneAtBitrate(ctx, options, bitrate)
 		},
+		webRTCTone: func(ctx context.Context, client *protect.Client, id string, frames [][]byte, progress func(protect.ToneProgress)) error {
+			return client.TestWebRTCTone(ctx, id, frames, progress)
+		},
 	}, tokens, upgrades, opusRequests, packets
 }
 

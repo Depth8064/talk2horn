@@ -102,7 +102,7 @@
         {{else}}<p>No verified audio-format descriptor. See the error above; no format is assumed.</p>{{end}}
       </div>
       {{end}}
-      <p class="muted">Audio test: faded 440 Hz tone with leading silence. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
+      <p class="muted">Audio test: Opus/WebRTC at 48 kbps, with a faded 440 Hz tone and leading silence. Playback is not yet verified. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
       <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (not $.MatrixActive) (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
@@ -110,9 +110,8 @@
         {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
         <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
         <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneDuration}}{{else}}1{{end}}" required></label>
-        <label class="checkbox"><input type="checkbox" name="startup_buffer" value="yes" {{if and $.ToneStartupBuffer (or (eq $.ToneDeviceID .ID) (eq $.AudioDeviceID .ID))}}checked{{end}}>Send first 10 frames immediately (startup buffer experiment).</label>
-        <small>Off by default. Then resumes normal pacing; this is not a confirmed playback fix. Stop may leave queued audio briefly audible.</small>
         <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
+        <label class="checkbox"><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus test may leave the horn's talkback format set to Opus; no automatic restore will be attempted.</label>
         <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
       <details>

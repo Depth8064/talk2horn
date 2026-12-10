@@ -1,18 +1,11 @@
 package web
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"fmt"
-	"html/template"
-	"io"
-	"log/slog"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,339 +13,180 @@ import (
 
 	"github.com/Depth8064/talk2horn/internal/audio"
 	"github.com/Depth8064/talk2horn/internal/auth"
-	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
-	"github.com/coder/websocket"
 )
 
-func TestToneGuardsAndStop(t *testing.T) {
-	frameReceived := make(chan struct{}, 1)
-	var closeEarly atomic.Bool
-	var closeAfter atomic.Int32
-	var bootstrapStatus, tokenStatus, upgrades atomic.Int32
-	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/auth/login" {
-			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
-			return
+func toneForm() url.Values {
+	return url.Values{"connection_generation": {"0"}, "device_id": {"private-id"},
+		"confirm_audio": {"yes"}, "confirm_opus": {"yes"}, "tone_level": {"1"}, "tone_duration": {"1"}}
+}
+
+func testToneRequest(form url.Values) *http.Request {
+	r := httptest.NewRequest("POST", "/protect/test-tone", nil)
+	r.PostForm = form
+	r.Header.Set("HX-Request", "true")
+	return r
+}
+
+func TestSingleToneWebRTCGuardsAndOptions(t *testing.T) {
+	s, _, _, _, _ := matrixFixture(t, 0)
+	notAdopted, adopted := false, true
+	s.devices = append(s.devices,
+		protect.Device{ID: "unknown", Type: "AI Horn Speaker", Resource: "speakers"},
+		protect.Device{ID: "unadopted", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &notAdopted},
+		protect.Device{ID: "camera", Type: "AI Horn Speaker", Resource: "cameras", IsAdopted: &adopted},
+	)
+	var encodes, sends atomic.Int32
+	s.encodeMatrixOpus = func(ctx context.Context, options audio.ToneOptions, bitrate int) ([][]byte, error) {
+		encodes.Add(1)
+		if options != (audio.ToneOptions{LevelPercent: 23, DurationSeconds: 30}) || bitrate != 48000 {
+			t.Errorf("incorrect single-tone encoding: %+v, %d", options, bitrate)
 		}
-		if r.URL.Path == "/proxy/protect/api/bootstrap" {
-			if status := bootstrapStatus.Load(); status != 0 {
-				http.Error(w, "private-bootstrap-body", int(status))
-				return
-			}
-			w.Header().Set("X-CSRF-Token", "fixture-csrf")
-			io.WriteString(w, `{}`)
-			return
-		}
-		if r.URL.Path == "/proxy/protect/api/auth/token" {
-			if r.Method != http.MethodPost || r.Header.Get("X-CSRF-Token") != "fixture-csrf" {
-				t.Error("missing audio-token authorization")
-			}
-			if status := tokenStatus.Load(); status != 0 {
-				http.Error(w, "private-token-body", int(status))
-				return
-			}
-			io.WriteString(w, `{"token":"fixture-audio-token"}`)
-			return
-		}
-		if r.URL.Path != "/proxy/protect/ws/talkback" {
-			t.Error("unexpected audio endpoint")
-			http.NotFound(w, r)
-			return
-		}
-		upgrades.Add(1)
-		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		packets, err := audio.OpusTone(ctx, audio.ToneOptions{LevelPercent: 23, DurationSeconds: 1})
 		if err != nil {
-			t.Error(err)
-			return
+			return nil, err
 		}
-		defer conn.CloseNow()
-		if closeEarly.Load() {
-			if err := conn.Close(websocket.StatusCode(4403), "private-reason-must-not-escape"); err != nil {
-				t.Error(err)
-			}
-			return
+		longTone := make([][]byte, 1560)
+		for i := range longTone {
+			longTone[i] = packets[i%len(packets)]
 		}
-		var received int32
-		for {
-			if _, _, err := conn.Read(r.Context()); err != nil {
-				return
-			}
-			received++
-			if limit := closeAfter.Load(); limit > 0 && received >= limit {
-				if err := conn.Close(websocket.StatusCode(1000), "private-reason-must-not-escape"); err != nil {
-					t.Error(err)
-				}
-				return
-			}
-			select {
-			case frameReceived <- struct{}{}:
-			default:
-			}
+		return longTone, nil
+	}
+	s.webRTCTone = func(ctx context.Context, _ *protect.Client, id string, packets [][]byte, progress func(protect.ToneProgress)) error {
+		sends.Add(1)
+		if id != "private-id" || len(packets) != 1560 {
+			t.Errorf("unexpected single-tone transport input: %q, %d packets", id, len(packets))
 		}
-	}))
-	defer console.Close()
-	settings := config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true}
-	client, err := protect.NewClient(settings)
-	if err != nil {
-		t.Fatal(err)
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) < 40*time.Second {
+			t.Error("30-second tone does not have enough time to transmit")
+		}
+		status := httptest.NewRecorder()
+		s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
+		if !strings.Contains(status.Body.String(), `"codec":"opus"`) {
+			t.Errorf("active single-tone status lacks Opus codec: %s", status.Body.String())
+		}
+		progress(protect.ToneProgress{Phase: "connecting", Stage: "webrtc_talkback", HTTPStatus: 500, Total: len(packets)})
+		progress(protect.ToneProgress{Phase: "sending", FramesSent: len(packets), Total: len(packets)})
+		return nil
 	}
-	defer client.Close()
-	if err := client.SignIn(context.Background(), ""); err != nil {
-		t.Fatal(err)
-	}
-	store, err := config.OpenStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SaveProtect(settings); err != nil {
-		t.Fatal(err)
-	}
-	pages, err := template.ParseFS(content, "templates/*.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	yes, no := true, false
-	entered := make(chan audio.ToneOptions, 1)
-	var encodes atomic.Int32
-	var logs bytes.Buffer
-	s := &server{
-		store: store, pages: pages, client: client, signedIn: true, discovered: true,
-		logger: slog.New(slog.NewTextHandler(&logs, nil)), discoverySlots: make(chan struct{}, 1),
-		devices: []protect.Device{
-			{ID: "horn", Name: "Test horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
-			{ID: "other", Name: "Other horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &yes},
-			{ID: "unadopted", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &no},
-			{ID: "unknown", Type: "AI Horn Speaker", Resource: "speakers"},
-			{ID: "camera", Type: "UVC G6 180", Resource: "cameras", IsAdopted: &yes, HasSpeaker: &yes},
-		},
-		encodeTone: func(ctx context.Context, options audio.ToneOptions) ([][]byte, error) {
-			encodes.Add(1)
-			entered <- options
-			<-ctx.Done()
-			return nil, ctx.Err()
-		},
-	}
-	request := func(form url.Values) *http.Request {
-		r := httptest.NewRequest("POST", "http://example.test/protect/test-tone", nil)
-		r.PostForm = form
-		r.Header.Set("HX-Request", "true")
-		return r
-	}
-	for _, form := range []url.Values{
-		{"connection_generation": {"old"}, "device_id": {"horn"}, "confirm_audio": {"yes"}},
-		{"connection_generation": {"0"}, "device_id": {"horn"}},
-		{"connection_generation": {"0"}, "device_id": {"unknown"}, "confirm_audio": {"yes"}},
-		{"connection_generation": {"0"}, "device_id": {"unadopted"}, "confirm_audio": {"yes"}},
-		{"connection_generation": {"0"}, "device_id": {"camera"}, "confirm_audio": {"yes"}},
-		{"connection_generation": {"0"}, "device_id": {"forged"}, "confirm_audio": {"yes"}},
-		{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "startup_buffer": {"invalid"}},
+	for _, invalid := range []func(url.Values){
+		func(f url.Values) { f.Del("confirm_audio") },
+		func(f url.Values) { f.Del("confirm_opus") },
+		func(f url.Values) { f.Set("connection_generation", "old") },
+		func(f url.Values) { f.Set("device_id", "forged") },
+		func(f url.Values) { f.Set("device_id", "unknown") },
+		func(f url.Values) { f.Set("device_id", "unadopted") },
+		func(f url.Values) { f.Set("device_id", "camera") },
+		func(f url.Values) { f.Set("tone_duration", "0") },
+		func(f url.Values) { f.Set("tone_duration", "31") },
+		func(f url.Values) { f.Set("tone_level", "-1") },
+		func(f url.Values) { f.Set("tone_level", "101") },
+		func(f url.Values) { f.Set("tone_level", "1.5") },
+		func(f url.Values) { f.Set("startup_buffer", "yes") },
 	} {
-		form.Set("tone_level", "1")
-		form.Set("tone_duration", "1")
+		form := toneForm()
+		invalid(form)
 		response := httptest.NewRecorder()
-		s.testTone(response, request(form), auth.Session{})
-		if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 0 {
-			t.Fatal("invalid selection or unconfirmed/stale request started audio")
-		}
-		if strings.Count(response.Body.String(), `action="/protect/test-tone"`) != 2 ||
-			!strings.Contains(response.Body.String(), `value="yes" required`) {
-			t.Fatal("tone controls were offered for ineligible devices or without confirmation")
+		s.testTone(response, testToneRequest(form), auth.Session{})
+		if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 0 || sends.Load() != 0 {
+			t.Fatalf("invalid request reached encoder or transport: %v", form)
 		}
 	}
-	for _, settings := range [][2]string{{"-1", "1"}, {"101", "1"}, {"1", "0"}, {"1", "31"}, {"1.5", "1"}, {"1", ""}} {
-		form := url.Values{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "tone_level": {settings[0]}, "tone_duration": {settings[1]}}
-		response := httptest.NewRecorder()
-		s.testTone(response, request(form), auth.Session{})
-		if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 0 {
-			t.Fatalf("invalid tone settings accepted: %v", settings)
-		}
+	form := toneForm()
+	form.Set("tone_level", "23")
+	form.Set("tone_duration", "30")
+	response := httptest.NewRecorder()
+	s.testTone(response, testToneRequest(form), auth.Session{})
+	body := response.Body.String()
+	if response.Code != http.StatusOK || encodes.Load() != 1 || sends.Load() != 1 ||
+		!strings.Contains(body, "WebRTC talkback returned HTTP 500") ||
+		!strings.Contains(body, "transmission does not prove audible playback") ||
+		!strings.Contains(body, `name="tone_duration" min="1" max="30" step="1" value="30"`) ||
+		!strings.Contains(body, `name="tone_level" min="0" max="100" step="1" value="23"`) {
+		t.Fatalf("unexpected single-tone result: status %d, body %s", response.Code, body)
 	}
-	form := url.Values{"connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "tone_level": {"100"}, "tone_duration": {"30"}}
+}
+
+func TestSingleToneStopDuringEncoding(t *testing.T) {
+	s, _, _, _, _ := matrixFixture(t, 0)
+	entered := make(chan struct{})
+	s.encodeMatrixOpus = func(ctx context.Context, _ audio.ToneOptions, _ int) ([][]byte, error) {
+		close(entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	s.webRTCTone = func(context.Context, *protect.Client, string, [][]byte, func(protect.ToneProgress)) error {
+		t.Error("transport opened after encoding was stopped")
+		return nil
+	}
+	form := toneForm()
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		response := httptest.NewRecorder()
-		s.testTone(response, request(form), auth.Session{})
+		s.testTone(response, testToneRequest(form), auth.Session{})
 		done <- response
 	}()
-	if options := <-entered; options != (audio.ToneOptions{LevelPercent: 100, DurationSeconds: 30}) {
-		t.Fatalf("selected settings not passed to encoder: %+v", options)
-	}
-	status := httptest.NewRecorder()
-	s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
-	var progress struct {
-		Phase    string `json:"phase"`
-		DeviceID string `json:"device_id"`
-		Duration int    `json:"duration"`
-		Level    int    `json:"level"`
-	}
-	if err := json.Unmarshal(status.Body.Bytes(), &progress); err != nil ||
-		progress.Phase != "preparing" || progress.DeviceID != "horn" || progress.Duration != 30 || progress.Level != 100 {
-		t.Fatalf("unexpected active status: %+v, %v", progress, err)
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("encoding did not start")
 	}
 	response := httptest.NewRecorder()
-	s.testTone(response, request(form), auth.Session{})
-	if response.Code != http.StatusUnprocessableEntity || encodes.Load() != 1 {
-		t.Fatal("overlapping test was not rejected")
-	}
-	response = httptest.NewRecorder()
-	s.saveProtect(response, request(url.Values{
-		"host": {console.URL}, "username": {"fixture"}, "password": {"fixture"}, "insecure_tls": {"on"},
-	}), auth.Session{})
-	if response.Code != http.StatusUnprocessableEntity || s.connectionGeneration != 0 {
-		t.Fatal("connection settings changed during an active audio test")
-	}
-	response = httptest.NewRecorder()
-	s.stopTone(response, request(url.Values{"connection_generation": {"old"}, "device_id": {"horn"}}), auth.Session{})
-	if response.Code != http.StatusUnprocessableEntity {
-		t.Fatal("stale stop was accepted")
-	}
-	select {
-	case <-done:
-		t.Fatal("stale stop canceled the test")
-	default:
-	}
-	response = httptest.NewRecorder()
-	s.stopTone(response, request(form), auth.Session{})
+	s.stopTone(response, testToneRequest(form), auth.Session{})
 	if response.Code != http.StatusOK {
-		t.Fatal("stop request failed")
+		t.Fatal("stop failed during encoding")
 	}
 	select {
 	case result := <-done:
 		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "Audio test stopped") ||
 			s.tone != nil || len(s.discoverySlots) != 0 {
-			t.Fatal("stop failed to cancel encoding or release the operation")
-		}
-		if !strings.Contains(result.Body.String(), "Test stopped; buffered sound may continue briefly.") {
-			t.Fatal("stopped state was not shown on the horn")
-		}
-		if !strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="100"`) ||
-			!strings.Contains(result.Body.String(), `name="tone_duration" min="1" max="30" step="1" value="30"`) ||
-			!strings.Contains(result.Body.String(), `name="tone_level" min="0" max="100" step="1" value="1"`) ||
-			!strings.Contains(result.Body.String(), `name="tone_duration" min="1" max="30" step="1" value="1"`) {
-			t.Fatal("selected settings were not retained or another horn lost its quiet defaults")
+			t.Fatal("stopped encoding did not release its reservation")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("stop did not cancel encoding promptly")
+		t.Fatal("stop did not cancel encoding")
 	}
-	status = httptest.NewRecorder()
-	s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
-	if err := json.Unmarshal(status.Body.Bytes(), &progress); err != nil || progress.Phase != "idle" || strings.Contains(status.Body.String(), "horn") {
-		t.Fatalf("status did not clear on stop: %s (%v)", status.Body.String(), err)
-	}
+}
 
-	s.encodeTone = func(_ context.Context, _ audio.ToneOptions) ([][]byte, error) {
-		frame := []byte{0xff, 0xf1, 0x58, 0x40, 0x01, 0x1f, 0xfc, 0}
-		frames := make([][]byte, 53)
-		for i := range frames {
-			frames[i] = frame
-		}
-		return frames, nil
+func TestSingleToneStopDuringWebRTCSetup(t *testing.T) {
+	s, _, _, _, _ := matrixFixture(t, 0)
+	entered := make(chan struct{})
+	s.webRTCTone = func(ctx context.Context, _ *protect.Client, _ string, _ [][]byte, _ func(protect.ToneProgress)) error {
+		close(entered)
+		<-ctx.Done()
+		return errors.New("sanitized setup canceled")
 	}
-	tokenStatus.Store(http.StatusNotFound)
-	form.Set("startup_buffer", "yes")
+	form := toneForm()
+	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		response := httptest.NewRecorder()
-		s.testTone(response, request(form), auth.Session{})
+		s.testTone(response, testToneRequest(form), auth.Session{})
 		done <- response
 	}()
 	select {
-	case <-frameReceived:
-	case <-time.After(3 * time.Second):
-		t.Fatal("audio frame was not sent")
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WebRTC setup did not start")
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		status = httptest.NewRecorder()
-		s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
-		var sending struct {
-			Phase       string `json:"phase"`
-			FramesSent  int    `json:"frames_sent"`
-			TotalFrames int    `json:"total_frames"`
-			Notice      string `json:"notice"`
-		}
-		if err := json.Unmarshal(status.Body.Bytes(), &sending); err != nil {
-			t.Fatal(err)
-		}
-		if sending.Phase == "sending" && sending.FramesSent > 0 && sending.TotalFrames == 53 {
-			if sending.Notice != toneCompatibilityNotice {
-				t.Fatal("compatibility was not visible during the test")
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("sent frames not reflected in status: %s", status.Body.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	response := httptest.NewRecorder()
+	s.testTone(response, testToneRequest(form), auth.Session{})
+	if response.Code != http.StatusUnprocessableEntity {
+		t.Fatal("concurrent test was not rejected")
 	}
 	response = httptest.NewRecorder()
-	s.stopTone(response, request(form), auth.Session{})
+	s.stopTone(response, testToneRequest(form), auth.Session{})
 	if response.Code != http.StatusOK {
-		t.Fatal("stop request failed during transmission")
-	}
-	if !strings.Contains(response.Body.String(), toneCompatibilityNotice) {
-		t.Fatal("Stop response omitted compatibility notice")
+		t.Fatal("stop failed")
 	}
 	select {
 	case result := <-done:
 		if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), "Audio test stopped") {
-			t.Fatal("stream did not stop cleanly")
+			t.Fatal("canceled WebRTC setup was not reported as stopped")
 		}
-		if !strings.Contains(result.Body.String(), toneCompatibilityNotice) {
-			t.Fatal("stopped result omitted compatibility notice")
-		}
-		if !strings.Contains(result.Body.String(), startupBufferNotice) ||
-			!strings.Contains(result.Body.String(), `name="startup_buffer" value="yes" checked`) ||
-			!strings.Contains(logs.String(), "startup_buffer_frames=10") {
-			t.Fatal("startup buffer selection was not retained or identified")
+		if s.tone != nil || len(s.discoverySlots) != 0 {
+			t.Fatal("stopped test did not release its reservation")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("stream did not stop promptly")
-	}
-
-	tokenStatus.Store(0)
-	form.Del("startup_buffer")
-	closeEarly.Store(true)
-	response = httptest.NewRecorder()
-	s.testTone(response, request(form), auth.Session{})
-	if response.Code != http.StatusBadGateway ||
-		!strings.Contains(response.Body.String(), "WebSocket code 4403") ||
-		!regexp.MustCompile(`Audio frames sent: [0-9]+\.`).MatchString(response.Body.String()) ||
-		strings.Contains(response.Body.String(), "private-reason-must-not-escape") {
-		t.Fatal("unexpected close did not surface a safe code and frame count")
-	}
-
-	closeEarly.Store(false)
-	closeAfter.Store(2)
-	response = httptest.NewRecorder()
-	s.testTone(response, request(form), auth.Session{})
-	match := regexp.MustCompile(`Audio frames sent: ([0-9]+)\.`).FindStringSubmatch(response.Body.String())
-	if response.Code != http.StatusBadGateway || !strings.Contains(response.Body.String(), "WebSocket code 1000") ||
-		len(match) != 2 || strings.Contains(response.Body.String(), "private-reason-must-not-escape") {
-		t.Fatal("mid-stream closure did not surface a safe diagnostic")
-	}
-	count, err := strconv.Atoi(match[1])
-	if err != nil || count < 2 {
-		t.Fatalf("mid-stream closure reported incorrect sent frame count: %s", match[1])
-	}
-	bootstrapStatus.Store(http.StatusNotFound)
-	before := upgrades.Load()
-	response = httptest.NewRecorder()
-	s.testTone(response, request(form), auth.Session{})
-	if response.Code != http.StatusBadGateway || upgrades.Load() != before ||
-		!strings.Contains(response.Body.String(), "bootstrap request returned HTTP 404") ||
-		!strings.Contains(response.Body.String(), "Attempt: 5.") {
-		t.Fatal("bootstrap failure did not identify its stage and attempt without dialing")
-	}
-	for _, want := range []string{"attempt=1", "attempt=5", `phase=preparing`, "auth_mode=session_cookie_404",
-		"token_http_status=404", fmt.Sprintf("frames_sent=%d", count), "close_status=1000", "stage=bootstrap", "http_status=404", "elapsed_ms="} {
-		if !strings.Contains(logs.String(), want) {
-			t.Fatalf("attempt log missing %s: %s", want, logs.String())
-		}
-	}
-	for _, private := range []string{"private-", "fixture", console.URL, "horn &", "token="} {
-		if strings.Contains(logs.String(), private) {
-			t.Fatalf("attempt log leaked %s", private)
-		}
+		t.Fatal("stop did not cancel WebRTC setup")
 	}
 }

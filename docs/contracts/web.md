@@ -127,6 +127,11 @@ and incomplete results rather than reporting them as an empty successful scan.
 
 ### WEB-007: Explicit Single-Horn Test Tone
 
+The AAC/WebSocket transport, token handshake and optional startup buffer described
+below are historical for the single-tone control; WEB-013 supersedes those
+parts. The eligibility, sound-safety, progress and cancellation requirements
+continue to apply. AAC/WebSocket remains in the diagnostic matrix.
+
 Require application authentication, CSRF, the current connection generation,
 signed-in Protect access and an explicit sound confirmation. Select only an
 adopted device from the cached speakers collection whose reported type is
@@ -418,6 +423,39 @@ local writes as proof of physical playback.
 - A complete response header is processed before a following split body, so
   authentication errors stop the batch without waiting for that body.
 
+### WEB-013: Adjustable Opus/WebRTC Single Tone
+
+The owner requested on 2026-12-10 that the adjustable single-tone test match the
+matrix's Opus/WebRTC case. Replace the single-tone AAC/WebSocket path and its
+startup-buffer control with the same 48 kbps constrained-VBR Opus encoder,
+20 ms packets and WebRTC transport as WEB-012. Preserve WEB-007's 0-100% level,
+1-30 second tone duration, sound confirmation, eligibility, no automatic retry,
+reservation, 50-second overall deadline and Stop. Require a separate explicit
+acknowledgement that negotiation may leave the talkback format set to Opus;
+no automatic restore is attempted. Reject stale startup-buffer submissions.
+
+The single-tone test reports non-authentication talkback HTTP errors while
+testing the independently negotiated track; authentication errors stop it.
+Keep WEB-012's console-only ICE restriction, no external STUN, bounded cleanup
+and redaction rules. The matrix retains its 20-second WebRTC case deadline;
+the single tone must have time to send its full 30-second setting within its
+50-second overall bound. Progress uses 20 ms per Opus packet.
+Encoding is bounded to 10 seconds. Long-tone cumulative scheduling drift is
+bounded by the matrix's two-second allowance plus ten milliseconds per
+additional packet beyond its 110-packet baseline; individual hitches over
+250 ms still abort and packets are not burst to catch up.
+
+#### Acceptance Cases
+
+- Both confirmations and valid level/duration are required before encoding or
+  contacting Protect; stale, ineligible and overlapping requests remain blocked.
+- Adjustable settings reach the matrix's 48 kbps Opus encoder and WebRTC
+  transport, including the 1,560 packets for a 30-second tone plus silence.
+- Stop cancels setup or transmission and releases the reservation. HTTP 401/403
+  requires sign-in; HTTP 500 is visible even if local transmission succeeds.
+- Status, logs and UI describe local transmission, not confirmed playback; no
+  signaling contents, credentials, device IDs or remote bodies are exported.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -426,7 +464,8 @@ configuration. Consumed by future zone/audio/SIP setup; those contracts do not
 exist yet.
 WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
 WEB-011 supersedes WEB-010's active case selection; WEB-007 is unchanged.
-WEB-012 extends WEB-011's active matrix; WEB-007 is unchanged.
+WEB-012 extends WEB-011's active matrix. WEB-013 supersedes WEB-007's
+single-tone transport details, preserving its safety and control requirements.
 
 ## Acceptance Cases
 
@@ -657,6 +696,17 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+The operator's 2026-12-10 version-8 report showed all 110 WebRTC packets
+written locally at 20-21 ms intervals despite talkback HTTP 500. The operator
+could not listen; horn receipt and audible playback remain unverified.
+
+WEB-013, 2026-12-10 on Windows amd64: `GOFLAGS=-p=1 make check` passed,
+including race-enabled Go tests, browser tests and a 30-second Opus/WebRTC
+test against a simulated peer, before additional guard-only tests were added.
+The added tests passed with `go test -race .\internal\web -run
+'^TestSingleTone' -count=1`. The long test sent 1,560 packets; hardware
+playback and native Linux operation are not established by these checks.
 
 WEB-012, 2026-12-09 on Windows amd64: `go test -race .\internal\protect
 -run TestWebRTC -count=5` passed with a simulated peer receiving Opus and

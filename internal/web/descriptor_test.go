@@ -110,7 +110,7 @@ func TestAudioDescriptor(t *testing.T) {
 		body := response.Body.String()
 		if response.Code != 200 || !strings.Contains(body, "Talkback descriptor HTTP status: 200.") ||
 			!strings.Contains(body, "<dd>32000</dd>") || !strings.Contains(body, "<dd>7004</dd>") ||
-			!strings.Contains(body, "Not reported") || !strings.Contains(body, "test encoder remains 24 kHz AAC-LC") ||
+			!strings.Contains(body, "Not reported") || !strings.Contains(body, "single-tone test uses 24 kHz Opus over WebRTC") ||
 			strings.Count(body, `action="/protect/audio-descriptor"`) != 1 || s.tone != nil || s.toneAttempts != 0 {
 			t.Fatalf("read-only diagnostic did not render the actual format: %s", body)
 		}
@@ -157,7 +157,7 @@ func TestAudioDescriptor(t *testing.T) {
 	if response.Code != 422 || reads.Load() != before {
 		t.Fatal("overlapping diagnostics were queued")
 	}
-	audioForm := url.Values{"tone_level": {"1"}, "tone_duration": {"1"}, "connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}}
+	audioForm := url.Values{"tone_level": {"1"}, "tone_duration": {"1"}, "connection_generation": {"0"}, "device_id": {"horn"}, "confirm_audio": {"yes"}, "confirm_opus": {"yes"}}
 	response = httptest.NewRecorder()
 	s.testTone(response, request(audioForm, true), auth.Session{})
 	if response.Code != 422 || s.tone != nil || s.toneAttempts != 0 {

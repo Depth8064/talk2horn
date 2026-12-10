@@ -250,7 +250,7 @@ test('audio-format diagnostic is explicit, silent and recoverable', async ({ pag
       <input type="hidden" name="device_id" value="fixture-horn">
       <button type="submit">Check audio format (no sound)</button>
     </form>${status ? `<div data-audio-descriptor role="status">Talkback descriptor HTTP status: ${status}.
-      ${status === 200 ? 'Codec: aac. Sample rate: 32000. Bits per sample: Not reported. Test encoder remains 24 kHz AAC-LC.' : 'No verified audio-format descriptor.'}</div>` : ''}`;
+      ${status === 200 ? 'Codec: aac. Sample rate: 32000. Bits per sample: Not reported. Single-tone test uses 24 kHz Opus over WebRTC.' : 'No verified audio-format descriptor.'}</div>` : ''}`;
   await page.route('**/settings/protect', route => route.fulfill({
     contentType: 'text/html', body: fragment(0, 'No stream will be opened.'),
   }));
@@ -308,8 +308,8 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <input type="hidden" name="device_id" value="fixture-horn">
       <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" value="1" required></label>
       <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" value="1" required></label>
-      <label><input type="checkbox" name="startup_buffer" value="yes">Send first 10 frames immediately (startup buffer experiment).</label>
       <label><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound.</label>
+      <label><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus format may remain selected.</label>
       <button type="submit">Play test tone</button>
     </form>
     <div data-tone-progress hidden>
@@ -328,7 +328,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   }));
   let requests = 0;
   let progressRequests = 0;
-  let progress = { phase: 'arming', device_id: 'fixture-horn', frames_sent: 0, total_frames: 310, duration: 12, level: 25 };
+  let progress = { phase: 'transport_ready', codec: 'opus', device_id: 'fixture-horn', frames_sent: 0, total_frames: 660, duration: 12, level: 25 };
   await page.route('**/protect/tone-status', route => {
     progressRequests++;
     if (progress === null) return route.fulfill({ status: 503 });
@@ -344,7 +344,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     expect(form.get('confirm_audio')).toBe('yes');
     expect(form.get('tone_level')).toBe('25');
     expect(form.get('tone_duration')).toBe('12');
-    expect(form.get('startup_buffer')).toBe('yes');
+    expect(form.get('confirm_opus')).toBe('yes');
     requests++;
     await pending;
     await route.fulfill({ status: 502, contentType: 'text/html', body: fragment('Audio test failed. Fixture transport unavailable.') });
@@ -360,29 +360,29 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   expect(progressRequests).toBe(0);
   await page.getByLabel('Tone level (% digital peak)').fill('25');
   await page.getByLabel('Tone duration (seconds)').fill('12');
-  const startupBuffer = page.getByRole('checkbox', { name: 'Send first 10 frames immediately' });
-  await expect(startupBuffer).not.toBeChecked();
-  await startupBuffer.check();
   await page.getByRole('checkbox', { name: 'I understand this will play sound.' }).check();
   await play.click();
+  expect(requests).toBe(0);
+  await page.getByRole('checkbox', { name: 'I understand the Opus format may remain selected.' }).check();
+  await play.click();
   await expect(play).toBeDisabled();
-  await expect(page.locator('[data-tone-phase]')).toHaveText('Audio session open; starting pre-roll.');
+  await expect(page.locator('[data-tone-phase]')).toHaveText('Audio transport ready; playback is unverified.');
   const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session cookie only for this test.';
   progress = { ...progress, notice: compatibilityNotice };
-  await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio session open; starting pre-roll. ${compatibilityNotice}`);
+  await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio transport ready; playback is unverified. ${compatibilityNotice}`);
   progress = { ...progress, notice: '', phase: 'sending', frames_sent: 10 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated leading silence.');
   progress = { ...progress, frames_sent: 60 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated tone portion.');
-  await expect(page.locator('[data-tone-count]')).toHaveText('60 of 310 audio frames sent');
+  await expect(page.locator('[data-tone-count]')).toHaveText('60 of 660 Opus packets sent');
   await expect(page.getByRole('progressbar', { name: 'Audio frames sent' })).toHaveAttribute('value', '60');
-  progress = { ...progress, frames_sent: 306 };
+  progress = { ...progress, frames_sent: 650 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated trailing silence.');
   progress = { ...progress, level: 0 };
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending silence (0% level).');
   progress = null;
   await expect(page.locator('[data-tone-phase]')).toContainText('Progress unavailable');
-  progress = { phase: 'draining', device_id: 'fixture-horn', frames_sent: 310, total_frames: 310, duration: 12, level: 25 };
+  progress = { phase: 'draining', codec: 'opus', device_id: 'fixture-horn', frames_sent: 660, total_frames: 660, duration: 12, level: 25 };
   await expect(page.locator('[data-tone-phase]')).toContainText('All frames sent');
   release();
   await expect(page.getByRole('alert')).toContainText('Audio test failed');
@@ -473,7 +473,7 @@ test('tone progress resumes for an already active test and stops polling after i
   await page.route('**/protect/tone-status', route => {
     requests++;
     return route.fulfill({ json: running
-      ? { phase: 'sending', device_id: 'horn', frames_sent: 35, total_frames: 75, duration: 2, level: 20 }
+      ? { phase: 'sending', codec: 'opus', device_id: 'horn', frames_sent: 70, total_frames: 160, duration: 2, level: 20 }
       : { phase: 'idle' } });
   });
   await page.route('**/settings/protect', route => route.fulfill({
@@ -487,7 +487,7 @@ test('tone progress resumes for an already active test and stops polling after i
   await fillConnection(page);
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
   await expect(page.locator('[data-tone-phase]')).toHaveText('Sending estimated tone portion.');
-  await expect(page.locator('[data-tone-count]')).toHaveText('35 of 75 audio frames sent');
+  await expect(page.locator('[data-tone-count]')).toHaveText('70 of 160 Opus packets sent');
   running = false;
   await expect(page.locator('[data-tone-phase]')).toHaveText('No test is running; the previous result is unavailable.');
   const completedRequests = requests;

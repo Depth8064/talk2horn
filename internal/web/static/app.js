@@ -72,7 +72,7 @@ function monitorTone(form, resuming = false) {
         setPhase(message ?? 'Audio test status unavailable.');
         bar.max = Math.max(status.total_frames, 1);
         bar.value = status.frames_sent;
-        const unit = !status.matrix ? 'audio frames' : status.codec === 'opus' ? 'Opus packets' : 'AAC frames';
+        const unit = status.codec === 'opus' ? 'Opus packets' : 'AAC frames';
         count.textContent = status.total_frames ? `${status.frames_sent} of ${status.total_frames} ${unit} sent` : '';
       }
     } catch {
