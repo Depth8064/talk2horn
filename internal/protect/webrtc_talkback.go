@@ -85,6 +85,28 @@ func webRTCCandidateFormat(candidate string) string {
 	}
 }
 
+// webRTCTalkbackBodyCategory reduces a talkback response body to a fixed
+// category so remote text, identifiers and addresses are never reported.
+func webRTCTalkbackBodyCategory(payload []byte) string {
+	if len(strings.TrimSpace(string(payload))) == 0 {
+		return "empty"
+	}
+	if strings.Contains(strings.ToLower(string(payload)), "filteraddr") {
+		return "filter_addr_required"
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(payload, &fields) != nil {
+		return "other"
+	}
+	if _, ok := fields["msid"]; ok {
+		return "stream_id"
+	}
+	if _, ok := fields["error"]; ok {
+		return "error"
+	}
+	return "json"
+}
+
 func webRTCID() (string, error) {
 	var value [16]byte
 	if _, err := rand.Read(value[:]); err != nil {
@@ -266,7 +288,11 @@ func (c *Client) TestWebRTCTone(ctx context.Context, deviceID string, frames [][
 	}
 	socket.CloseNow()
 	progress("connecting", "webrtc_channels", 0, 0)
-	return c.runWebRTCAudio(ctx, api, peer, deviceID, frames, events, enqueue, progress)
+	return c.runWebRTCAudio(ctx, api, peer, deviceID, frames, events, enqueue, progress, func(category string) {
+		if report != nil {
+			report(ToneProgress{Phase: "connecting", Stage: "webrtc_talkback_body", Total: len(frames), TalkbackBody: category})
+		}
+	})
 }
 
 func writeWebRTCJSON(ctx context.Context, socket *websocket.Conn, value any) error {
@@ -405,7 +431,7 @@ func (t *webRTCTrack) Bind(ctx webrtc.TrackLocalContext) (webrtc.RTPCodecParamet
 
 func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webrtc.PeerConnection,
 	deviceID string, frames [][]byte, events <-chan webRTCEvent, enqueue func(webRTCEvent),
-	progress func(string, string, int, int),
+	progress func(string, string, int, int), bodyReport func(string),
 ) (result error) {
 	openChannel := func(label string) (*webrtc.DataChannel, error) {
 		channel, err := peer.CreateDataChannel(label, nil)
@@ -457,7 +483,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 		"camera": {deviceID}, "channel": {"1"}, "lens": {"0"}, "requestId": {requestID},
 		"sessionId": {sessionID}, "source": {"ucore"}, "type": {"fmp4"},
 	})
-	apiOpen, signalingOpen, requested, answered, talkbackRequested, talkbackResponded := false, false, false, false, false, false
+	apiOpen, signalingOpen, requested, answered, talkbackRequested, talkbackResponded, talkbackBodySeen := false, false, false, false, false, false, false
 	stage := "webrtc_channels"
 	streamID, pendingOffer, headerID := "", "", ""
 	decoders := map[string]*webRTCFrameDecoder{
@@ -496,8 +522,17 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 		}
 	}()
 	var trackSender *webrtc.RTPSender
-	for !talkbackResponded || !answered {
+	var bodyWait <-chan time.Time
+	bodyExpired := false
+	for !talkbackResponded || !answered || (!talkbackBodySeen && !bodyExpired) {
+		if talkbackResponded && answered && bodyWait == nil {
+			bodyTimer := time.NewTimer(750 * time.Millisecond)
+			defer bodyTimer.Stop()
+			bodyWait = bodyTimer.C
+		}
 		select {
+		case <-bodyWait:
+			bodyExpired = true
 		case <-ctx.Done():
 			return webRTCFailure(stage, 0, "WebRTC negotiation timed out or was canceled")
 		case event := <-events:
@@ -520,6 +555,10 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				signalingOpen = true
 			case "api:1", "ws:/api/ws/webrtc/signaling":
 				err := decoders[event.channel].feed(event.data, func(frame webRTCFrame) error {
+					if frame.kind == webRTCFrameBody && event.channel == "api:1" && headerID == talkbackID && !talkbackBodySeen {
+						talkbackBodySeen = true
+						bodyReport(webRTCTalkbackBodyCategory(frame.payload))
+					}
 					if frame.format == webRTCFormatBytes {
 						return nil
 					}

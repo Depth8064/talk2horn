@@ -483,6 +483,20 @@ reports or the evidence recorded in WEB-011/012.
 - Existing tone adjustment, confirmation, progress, Stop, keyboard/mobile and
   non-JavaScript behavior remain available.
 
+### WEB-015: Talkback Response Category
+
+The owner chose on 2026-12-10 to learn why Protect answers WebRTC talkback with
+HTTP 500. Classify the talkback response body into one fixed category (`empty`,
+`filter_addr_required`, `stream_id`, `error`, `json` or `other`) and show or log
+only that category with the HTTP status. Wait at most 750 ms after negotiation
+for the body; never delay or block audio beyond that.
+
+#### Acceptance Cases
+
+- A simulated 500 with a private error body reports category `error` and no body
+  text, identifiers or addresses in progress, logs or UI.
+- A late or missing body does not fail the test.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -724,6 +738,11 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-015, 2026-12-10 on Windows amd64: `go test -race .\internal\protect -run
+WebRTC -skip ThirtySeconds -count=2` passed, and the 30-second test passed in
+isolation; it failed with a scheduling hitch when run alongside the other tests.
+Horn behavior is unverified.
 
 The operator's 2026-12-10 version-8 report showed all 110 WebRTC packets
 written locally at 20-21 ms intervals despite talkback HTTP 500. The operator
