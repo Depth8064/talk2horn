@@ -2,6 +2,7 @@ package protect
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -22,7 +23,7 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if testing.Short() {
 		t.Skip("WebRTC integration requires local UDP and real-time pacing")
 	}
-	for _, mode := range []string{"matching_track", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
+	for _, mode := range []string{"matching_track", "unauthorized_split", "forbidden_split", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
 		t.Run(mode, func(t *testing.T) {
 			testWebRTCToneNegotiation(t, mode)
 		})
@@ -119,14 +120,27 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 					status := 200
 					if strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/talkback?") {
 						status = 500
+						if mode == "unauthorized_split" {
+							status = 401
+						} else if mode == "forbidden_split" {
+							status = 403
+						}
 					}
 					header, _ := json.Marshal(struct {
 						ID     string `json:"id"`
 						Status int    `json:"statusCode"`
 					}{request.ID, status})
 					headerFrame, _ := encodeWebRTCFrame(webRTCFrameHeader, webRTCFormatJSON, header)
-					if status == 500 {
-						if err := channel.Send(headerFrame); err != nil {
+					if status != 200 {
+						body := []byte(`{"error":"private-error"}`)
+						bodyHeader := make([]byte, 8)
+						bodyHeader[0], bodyHeader[1] = webRTCFrameBody, webRTCFormatBytes
+						binary.BigEndian.PutUint32(bodyHeader[4:], uint32(len(body)))
+						if err := channel.Send(append(headerFrame, bodyHeader...)); err != nil {
+							fail(err)
+							return
+						}
+						if err := channel.Send(body); err != nil {
 							fail(err)
 						}
 						continue
@@ -156,7 +170,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						fail(err)
 						return
 					}
-					if mode != "matching_track" && mode != "unrelated_track" {
+					if mode != "matching_track" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
 						return
 					}
 					streamID := "audio-stream.stream-id"
@@ -309,6 +323,23 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	case serverErr := <-serverErrors:
 		t.Fatal(serverErr)
 	default:
+	}
+	if mode == "unauthorized_split" || mode == "forbidden_split" {
+		wantStatus := 401
+		if mode == "forbidden_split" {
+			wantStatus = 403
+		}
+		var setup *TalkbackSetupError
+		if !errors.As(err, &setup) || setup.Stage != "webrtc_talkback" || setup.HTTPStatus != wantStatus ||
+			client.Authenticated() || status != wantStatus {
+			t.Fatalf("split authentication error was not preserved: %v", err)
+		}
+		select {
+		case <-packets:
+			t.Fatal("sent audio after authentication failed")
+		default:
+		}
+		return
 	}
 	if mode == "unrelated_track" {
 		var setup *TalkbackSetupError

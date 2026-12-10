@@ -23,6 +23,58 @@ type webRTCFrame struct {
 	payload []byte
 }
 
+type webRTCFrameDecoder struct {
+	pending []byte
+}
+
+func validWebRTCFrameHeader(header []byte) bool {
+	return (header[0] == webRTCFrameHeader || header[0] == webRTCFrameBody) &&
+		header[1] >= webRTCFormatJSON && header[1] <= webRTCFormatBytes &&
+		header[2] <= 1 && header[3] == 0
+}
+
+func (d *webRTCFrameDecoder) feed(data []byte, accept func(webRTCFrame) error) error {
+	total, count := 0, 0
+	for len(data) > 0 || len(d.pending) >= 8 {
+		if len(d.pending) < 8 {
+			n := min(8-len(d.pending), len(data))
+			d.pending = append(d.pending, data[:n]...)
+			data = data[n:]
+			if len(d.pending) < 8 {
+				return nil
+			}
+		}
+		size := binary.BigEndian.Uint32(d.pending[4:8])
+		if !validWebRTCFrameHeader(d.pending) || size > webRTCFrameLimit-8 {
+			return errors.New("invalid WebRTC data channel frame")
+		}
+		frameLength := 8 + int(size)
+		n := min(frameLength-len(d.pending), len(data))
+		d.pending = append(d.pending, data[:n]...)
+		data = data[n:]
+		if len(d.pending) < frameLength {
+			return nil
+		}
+		count++
+		if count > 64 {
+			return errors.New("too many WebRTC data channel frames")
+		}
+		frames, err := decodeWebRTCFrames(d.pending)
+		if err != nil {
+			return err
+		}
+		d.pending = nil
+		total += len(frames[0].payload)
+		if total > webRTCFrameLimit {
+			return errors.New("WebRTC data channel message is too large")
+		}
+		if err := accept(frames[0]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func encodeWebRTCFrame(kind, format byte, payload []byte) ([]byte, error) {
 	if len(payload) > webRTCFrameLimit || (kind != webRTCFrameHeader && kind != webRTCFrameBody) ||
 		format < webRTCFormatJSON || format > webRTCFormatBytes {
@@ -59,16 +111,15 @@ func decodeWebRTCFrames(data []byte) ([]webRTCFrame, error) {
 		if len(data) < 8 {
 			return nil, errors.New("truncated WebRTC data channel frame")
 		}
-		kind, format, compressed, reserved := data[0], data[1], data[2], data[3]
-		size := int(binary.BigEndian.Uint32(data[4:8]))
+		kind, format, compressed := data[0], data[1], data[2]
+		valid := validWebRTCFrameHeader(data)
+		size := binary.BigEndian.Uint32(data[4:8])
 		data = data[8:]
-		if (kind != webRTCFrameHeader && kind != webRTCFrameBody) ||
-			format < webRTCFormatJSON || format > webRTCFormatBytes ||
-			compressed > 1 || reserved != 0 || size > len(data) {
+		if !valid || size > uint32(len(data)) {
 			return nil, errors.New("invalid WebRTC data channel frame")
 		}
-		payload := data[:size]
-		data = data[size:]
+		payload := data[:int(size)]
+		data = data[int(size):]
 		if compressed == 1 {
 			reader, err := zlib.NewReader(bytes.NewReader(payload))
 			if err != nil {
