@@ -102,44 +102,23 @@
         {{else}}<p>No verified audio-format descriptor. See the error above; no format is assumed.</p>{{end}}
       </div>
       {{end}}
-      <p class="muted">Audio test: Opus/WebRTC at 48 kbps, with a faded 440 Hz tone and leading silence. Playback is not yet verified. Digital signal level is not the horn's volume; 100% may be very loud. Lower the horn volume in Protect, clear the area, and start low. This does not change saved volume or alarms. 0% sends silence.</p>
-      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (not $.MatrixActive) (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
+      <p class="muted">Send a 440 Hz test tone over Opus/WebRTC. Playback is not verified. Lower the Protect volume and check the area first; 100% may be loud. This does not change volume or alarms.</p>
+      <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
         <input type="hidden" name="device_id" value="{{.ID}}">
         {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
-        <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
-        <label>Tone duration (seconds)<input type="number" name="tone_duration" min="1" max="30" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneDuration}}{{else}}1{{end}}" required></label>
-        <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I understand this will play sound on {{.DisplayName}}.</label>
-        <label class="checkbox"><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus test may leave the horn's talkback format set to Opus; no automatic restore will be attempted.</label>
+        <div class="form-grid tone-settings">
+          <label>Tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
+          <label>Duration (seconds)<input type="number" name="tone_duration" min="1" max="30" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneDuration}}{{else}}1{{end}}" required></label>
+        </div>
+        <p class="muted">0% sends silence. Choose 1–30 seconds; default is one second.</p>
+        <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I checked the area and authorize this sound test.</label>
+        <label class="checkbox"><input type="checkbox" name="confirm_opus" value="yes" required>Protect may leave the talkback format set to Opus.</label>
         <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Play test tone</button>
       </form>
-      <details>
-        <summary>Six-case AAC and Opus diagnostic matrix</summary>
-        <p>One confirmed batch tests Opus over WebRTC first, then AAC over WebSocket at 64 and 48 kbps without preload or delay, followed by direct Opus/RTP at 24, 48 and 64 kbps target bitrates (constrained variable bitrate). All cases use 24 kHz mono audio and a one-second tone with leading/trailing silence and a one-second pause. Opus uses 20 ms packets and a 48 kHz RTP clock; direct RTP is not WebRTC. WebRTC uses the configured console without external STUN. Stop cancels the entire batch; the overall limit is 50 seconds. Lost authentication stops remaining cases.</p>
-        <p class="warning">Protect may leave the horn's talkback format selected as Opus after negotiation. This diagnostic does not automatically restore AAC or any prior format.</p>
-        <form action="/protect/test-matrix" method="post" hx-post="/protect/test-matrix" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting $.MatrixActive (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
-          <input type="hidden" name="device_id" value="{{.ID}}">
-          {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
-          <label>Matrix tone level (% digital peak)<input type="number" name="tone_level" min="0" max="100" step="1" value="{{if eq $.ToneDeviceID .ID}}{{$.ToneLevel}}{{else}}1{{end}}" required></label>
-          <label class="checkbox"><input type="checkbox" name="confirm_audio" value="yes" required>I authorize up to six sound tests on {{.DisplayName}} and have checked the horn volume and area.</label>
-          <label class="checkbox"><input type="checkbox" name="confirm_opus" value="yes" required>I understand the Opus test may leave the horn's talkback format set to Opus; no automatic restore will be attempted.</label>
-          <button type="submit" {{if or $.AudioTesting (not $.SignedIn)}}disabled{{end}}>Run diagnostic matrix</button>
-        </form>
-      </details>
-      {{if and $.MatrixJSON (eq $.MatrixDeviceID .ID)}}
-      <div data-report-controls>
-        <p>Latest sanitized matrix report (retained in memory until the next batch, connection save or restart). Review before sharing; transmission is not proof of audible playback.</p>
-        <a href="/protect/matrix-report">Download matrix report</a>
-        <button type="button" class="secondary" data-copy-diagnostics="/protect/matrix-report">Copy matrix report</button>
-        <p data-diagnostics-status role="status" hidden></p>
-        <details><summary>View report for copying</summary><pre>{{$.MatrixJSON}}</pre></details>
-      </div>
-      {{end}}
       <div class="tone-progress" data-tone-progress {{if not (and (eq $.ToneDeviceID .ID) $.ToneResult)}}hidden{{end}}>
-        <p data-tone-phase role="status">{{if eq $.ToneDeviceID .ID}}{{if $.ToneMatrixResult}}Matrix ended; inspect the individual case results in the report.{{else if eq $.ToneResult "completed"}}Transmission finished; the audio session is closed.{{else if eq $.ToneResult "stopped"}}Test stopped; buffered sound may continue briefly.{{else if eq $.ToneResult "failed"}}Test failed; see the error above.{{else}}Waiting for the test to start.{{end}}{{else}}Waiting for the test to start.{{end}}</p>
+        <p data-tone-phase role="status">{{if eq $.ToneDeviceID .ID}}{{if eq $.ToneResult "completed"}}Transmission finished; the audio session is closed.{{else if eq $.ToneResult "stopped"}}Test stopped; buffered sound may continue briefly.{{else if eq $.ToneResult "failed"}}Test failed; see the error above.{{else}}Waiting for the test to start.{{end}}{{else}}Waiting for the test to start.{{end}}</p>
         <progress aria-label="Audio frames sent" max="1" value="{{if and (eq $.ToneDeviceID .ID) (eq $.ToneResult "completed")}}1{{else}}0{{end}}" {{if and (eq $.ToneDeviceID .ID) (or (eq $.ToneResult "stopped") (eq $.ToneResult "failed"))}}hidden{{end}}></progress>
         <p data-tone-count></p>
         <small>Estimated source timing, not horn playback. Network and horn buffering may delay sound.</small>
@@ -151,7 +130,6 @@
         <input type="hidden" name="device_id" value="{{.ID}}">
         {{if $.ShowAll}}<input type="hidden" name="devices" value="all">{{end}}
         <button class="secondary" type="submit">Stop test tone</button>
-        <small>Also stops an active diagnostic matrix on this horn.</small>
       </form>
       {{end}}
     </article>{{end}}

@@ -130,7 +130,8 @@ and incomplete results rather than reporting them as an empty successful scan.
 The AAC/WebSocket transport, token handshake and optional startup buffer described
 below are historical for the single-tone control; WEB-013 supersedes those
 parts. The eligibility, sound-safety, progress and cancellation requirements
-continue to apply. AAC/WebSocket remains in the diagnostic matrix.
+continue to apply. AAC/WebSocket and startup-buffer experiments are retired
+from the operator UI.
 
 Require application authentication, CSRF, the current connection generation,
 signed-in Protect access and an explicit sound confirmation. Select only an
@@ -256,6 +257,8 @@ format labels, positive reported sample rate/channel count and valid port/depth.
 
 ### WEB-009: Explicit Single-Horn Diagnostic Matrix
 
+Historical matrix behavior; retired from the operator UI by WEB-014.
+
 Offer a separate confirmed batch beside the unchanged single-tone test. Use
 WEB-007's eligible cached horn, authentication, CSRF, generation and shared
 nonqueued-operation guards. The operator explicitly authorizes up to eight
@@ -290,6 +293,8 @@ errors and an ordinary form/download path without JavaScript. Do not advertise
 an unimplemented Opus/WebRTC configuration as a matrix case.
 
 ### WEB-010: Explicit Opus/RTP Matrix Extension
+
+Historical matrix behavior; retired from the operator UI by WEB-014.
 
 Historical decision and acceptance cases; superseded by WEB-011 for the active
 matrix case selection, count and encoding settings.
@@ -337,8 +342,8 @@ remaining cases on lost authentication or cancellation.
 
 ### WEB-011: Mixed Transport and Bitrate Matrix
 
-Historical decision and acceptance cases; superseded by WEB-012 for the active
-matrix case selection and count.
+Historical matrix behavior; its active selection was superseded by WEB-012,
+and the operator workflow was retired by WEB-014.
 
 Replace the active nine-case batch with five distinct, sequential tests on
 the same explicitly selected horn. First send AAC/WebSocket at 64 and 48 kbps
@@ -372,6 +377,9 @@ configurations were attempted or succeeded.
   Opus packets without claiming WebRTC or audible playback.
 
 ### WEB-012: WebRTC Matrix Experiment
+
+Historical implementation and acceptance cases; retired from the operator UI
+by WEB-014. Keep its observations as evidence for WEB-013's transport.
 
 Add one explicitly confirmed Opus/WebRTC case before the five WEB-011 cases,
 preserving their relative order and settings. Reuse the pre-encoded 48 kbps
@@ -425,10 +433,11 @@ local writes as proof of physical playback.
 
 ### WEB-013: Adjustable Opus/WebRTC Single Tone
 
-The owner requested on 2026-12-10 that the adjustable single-tone test match the
-matrix's Opus/WebRTC case. Replace the single-tone AAC/WebSocket path and its
-startup-buffer control with the same 48 kbps constrained-VBR Opus encoder,
-20 ms packets and WebRTC transport as WEB-012. Preserve WEB-007's 0-100% level,
+The owner requested on 2026-12-10 that the adjustable single-tone test match
+the previously tested Opus/WebRTC transport. Replace the single-tone
+AAC/WebSocket path and its startup-buffer control with the 48 kbps
+constrained-VBR Opus encoder, 20 ms packets and WebRTC transport.
+Preserve WEB-007's 0-100% level,
 1-30 second tone duration, sound confirmation, eligibility, no automatic retry,
 reservation, 50-second overall deadline and Stop. Require a separate explicit
 acknowledgement that negotiation may leave the talkback format set to Opus;
@@ -436,25 +445,43 @@ no automatic restore is attempted. Reject stale startup-buffer submissions.
 
 The single-tone test reports non-authentication talkback HTTP errors while
 testing the independently negotiated track; authentication errors stop it.
-Keep WEB-012's console-only ICE restriction, no external STUN, bounded cleanup
-and redaction rules. The matrix retains its 20-second WebRTC case deadline;
-the single tone must have time to send its full 30-second setting within its
-50-second overall bound. Progress uses 20 ms per Opus packet.
+Keep the console-only ICE restriction, no external STUN, bounded cleanup and
+redaction rules from WEB-012. The single tone must have time to send its full
+30-second setting within its 50-second overall bound. Progress uses 20 ms per
+Opus packet.
 Encoding is bounded to 10 seconds. Long-tone cumulative scheduling drift is
-bounded by the matrix's two-second allowance plus ten milliseconds per
-additional packet beyond its 110-packet baseline; individual hitches over
-250 ms still abort and packets are not burst to catch up.
+bounded by a two-second allowance plus ten milliseconds per additional packet
+beyond the 110-packet one-second baseline; individual hitches over 250 ms still
+abort and packets are not burst to catch up.
 
 #### Acceptance Cases
 
 - Both confirmations and valid level/duration are required before encoding or
   contacting Protect; stale, ineligible and overlapping requests remain blocked.
-- Adjustable settings reach the matrix's 48 kbps Opus encoder and WebRTC
+- Adjustable settings reach the 48 kbps Opus encoder and WebRTC
   transport, including the 1,560 packets for a 30-second tone plus silence.
 - Stop cancels setup or transmission and releases the reservation. HTTP 401/403
   requires sign-in; HTTP 500 is visible even if local transmission succeeds.
 - Status, logs and UI describe local transmission, not confirmed playback; no
   signaling contents, credentials, device IDs or remote bodies are exported.
+
+### WEB-014: Retire Diagnostic Matrix And Simplify Tone UI
+
+The owner requested on 2026-12-10 that the diagnostic matrix be removed and the
+single-tone controls cleaned up. Remove the matrix form, case runner, report
+export, status modes and routes. Retain one adjustable 48 kbps Opus/WebRTC tone
+test with the WEB-013 protections and controls. Present level and duration
+together; keep the volume/surroundings and possible Opus format-change
+confirmations explicit. This removes a diagnostic workflow, not its historical
+reports or the evidence recorded in WEB-011/012.
+
+#### Acceptance Cases
+
+- The device card exposes one tone action and no matrix controls or report UI.
+- Matrix POST/report endpoints are no longer registered; no matrix code or
+  progress states remain in the web application.
+- Existing tone adjustment, confirmation, progress, Stop, keyboard/mobile and
+  non-JavaScript behavior remain available.
 
 ## Dependencies
 
@@ -464,8 +491,9 @@ configuration. Consumed by future zone/audio/SIP setup; those contracts do not
 exist yet.
 WEB-010 extends WEB-009; it does not change WEB-007's single-tone behavior.
 WEB-011 supersedes WEB-010's active case selection; WEB-007 is unchanged.
-WEB-012 extends WEB-011's active matrix. WEB-013 supersedes WEB-007's
+WEB-012 records the retired matrix experiment. WEB-013 supersedes WEB-007's
 single-tone transport details, preserving its safety and control requirements.
+WEB-014 retires the matrix workflow and consumes WEB-013.
 
 ## Acceptance Cases
 

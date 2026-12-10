@@ -3,6 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"html/template"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,8 +16,44 @@ import (
 
 	"github.com/Depth8064/talk2horn/internal/audio"
 	"github.com/Depth8064/talk2horn/internal/auth"
+	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
 )
+
+func toneFixture(t *testing.T) *server {
+	t.Helper()
+	console := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: "fixture", Path: "/"})
+	}))
+	t.Cleanup(console.Close)
+	settings := config.Protect{Host: console.URL, Username: "fixture", Password: "fixture", InsecureTLS: true}
+	client, err := protect.NewClient(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	if err := client.SignIn(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	store, err := config.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveProtect(settings); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := template.ParseFS(content, "templates/*.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopted := true
+	return &server{
+		store: store, pages: pages, client: client, signedIn: true, discovered: true,
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), discoverySlots: make(chan struct{}, 1),
+		devices:        []protect.Device{{ID: "private-id", Name: "Test horn", Type: "AI Horn Speaker", Resource: "speakers", IsAdopted: &adopted}},
+		encodeOpusTone: audio.OpusTone,
+	}
+}
 
 func toneForm() url.Values {
 	return url.Values{"connection_generation": {"0"}, "device_id": {"private-id"},
@@ -28,8 +67,23 @@ func testToneRequest(form url.Values) *http.Request {
 	return r
 }
 
+func TestToneCardShowsOneCleanAdjustableTest(t *testing.T) {
+	s := toneFixture(t)
+	response := httptest.NewRecorder()
+	s.render(response, httptest.NewRequest("GET", "/", nil), s.data(auth.Session{}), http.StatusOK)
+	body := response.Body.String()
+	if response.Code != http.StatusOK ||
+		strings.Contains(strings.ToLower(body), "matrix") ||
+		strings.Contains(body, "/protect/matrix-report") ||
+		strings.Count(body, `action="/protect/test-tone"`) != 1 ||
+		!strings.Contains(body, `name="tone_level" min="0" max="100"`) ||
+		!strings.Contains(body, `name="tone_duration" min="1" max="30"`) {
+		t.Fatalf("single-tone card did not render the simplified controls: %s", body)
+	}
+}
+
 func TestSingleToneWebRTCGuardsAndOptions(t *testing.T) {
-	s, _, _, _, _ := matrixFixture(t, 0)
+	s := toneFixture(t)
 	notAdopted, adopted := false, true
 	s.devices = append(s.devices,
 		protect.Device{ID: "unknown", Type: "AI Horn Speaker", Resource: "speakers"},
@@ -37,10 +91,10 @@ func TestSingleToneWebRTCGuardsAndOptions(t *testing.T) {
 		protect.Device{ID: "camera", Type: "AI Horn Speaker", Resource: "cameras", IsAdopted: &adopted},
 	)
 	var encodes, sends atomic.Int32
-	s.encodeMatrixOpus = func(ctx context.Context, options audio.ToneOptions, bitrate int) ([][]byte, error) {
+	s.encodeOpusTone = func(ctx context.Context, options audio.ToneOptions) ([][]byte, error) {
 		encodes.Add(1)
-		if options != (audio.ToneOptions{LevelPercent: 23, DurationSeconds: 30}) || bitrate != 48000 {
-			t.Errorf("incorrect single-tone encoding: %+v, %d", options, bitrate)
+		if options != (audio.ToneOptions{LevelPercent: 23, DurationSeconds: 30}) {
+			t.Errorf("incorrect single-tone encoding: %+v", options)
 		}
 		packets, err := audio.OpusTone(ctx, audio.ToneOptions{LevelPercent: 23, DurationSeconds: 1})
 		if err != nil {
@@ -109,9 +163,9 @@ func TestSingleToneWebRTCGuardsAndOptions(t *testing.T) {
 }
 
 func TestSingleToneStopDuringEncoding(t *testing.T) {
-	s, _, _, _, _ := matrixFixture(t, 0)
+	s := toneFixture(t)
 	entered := make(chan struct{})
-	s.encodeMatrixOpus = func(ctx context.Context, _ audio.ToneOptions, _ int) ([][]byte, error) {
+	s.encodeOpusTone = func(ctx context.Context, _ audio.ToneOptions) ([][]byte, error) {
 		close(entered)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -149,7 +203,7 @@ func TestSingleToneStopDuringEncoding(t *testing.T) {
 }
 
 func TestSingleToneStopDuringWebRTCSetup(t *testing.T) {
-	s, _, _, _, _ := matrixFixture(t, 0)
+	s := toneFixture(t)
 	entered := make(chan struct{})
 	s.webRTCTone = func(ctx context.Context, _ *protect.Client, _ string, _ [][]byte, _ func(protect.ToneProgress)) error {
 		close(entered)
