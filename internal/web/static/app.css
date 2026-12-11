@@ -58,6 +58,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .device-diagnostics { margin-top: 1.25rem; font-size: .75rem; }
 .device-diagnostics summary { cursor: pointer; min-height: 44px; padding-top: .75rem; }
 .tone-settings { gap: .75rem; margin: .75rem 0; }
+.device audio { max-width: 100%; }
 .tone-settings label { margin: 0; }
 .tone-progress { margin: 1rem 0; padding: .8rem; border: 1px solid #c7dcd5; border-radius: .5rem; background: #f3f9f6; font-size: .8rem; }
 .tone-progress p { margin: 0 0 .4rem; }

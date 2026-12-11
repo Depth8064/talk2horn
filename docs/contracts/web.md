@@ -527,6 +527,33 @@ tail and the whole-second duration setting. The packet count is unchanged.
 - Decoded audio shows beeps at the configured level and silence in each gap,
   the lead-in and the tail.
 
+### WEB-018: Browser Playback of Generated Test Audio
+
+The owner requested on 2026-12-11 a way to hear generated test audio on the
+computer, including during a horn test, to investigate inaudible output.
+The proposed monitor decodes the same pre-encoded Opus packets supplied to the
+horn transport into a browser-playable WAV. An authenticated operator can
+explicitly play, mute and adjust the computer output after generation, including
+during setup or transmission and after the test. The most recent generated
+preview is held in memory until the next test or server restart.
+
+The monitor is an independent replay, not a synchronized live feed or proof
+that any packet reached the horn; it can include packets never transmitted.
+Do not autoplay. Keep the existing horn sound confirmations, Stop and
+non-JavaScript test behavior. Preview errors must be visible and must not change
+the horn test outcome. No console credentials, device IDs or remote responses
+are included in the preview.
+
+#### Acceptance Cases
+
+- The WAV decodes the actual Opus packets passed to the transport, with the
+  same duration, level, beeps and silence.
+- The player appears after generation during an active test and remains usable
+  after completion or failure, subject to the next test replacing the preview.
+- Preview retrieval requires application authentication and rejects stale
+  attempt numbers; decoding failures return an error rather than silent audio.
+- Local playback starts only on user action and does not claim horn playback.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -768,6 +795,15 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-018, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
+`go test -race ./internal/audio ./internal/web -run
+'TestOpusPreview|TestTonePreview|TestToneCard|TestSingleTone|TestBootstrapAndRestart'
+-count=1`, `npm run test:e2e -- --grep 'tone test requires confirmation'`,
+`mingw32-make docs`, and `npm run contracts:check` passed. The browser test
+plays a muted WAV fixture in Chromium and Firefox; the Windows Playwright WebKit
+build reported unsupported playback and exercised the error message instead.
+Neither audible PC output nor horn playback was verified.
 
 WEB-016, 2026-12-10 on Windows amd64: `GOFLAGS=-p=1 make check` passed and
 `go test -race ./internal/protect -run TestWebRTCTone -skip ThirtySeconds

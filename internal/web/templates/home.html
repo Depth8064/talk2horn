@@ -123,6 +123,12 @@
         <p data-tone-count></p>
         <small>Estimated source timing, not horn playback. Network and horn buffering may delay sound.</small>
       </div>
+      <div data-tone-preview {{if ne $.TonePreviewDeviceID .ID}}hidden{{end}}>
+        <p>Listen on this computer to the generated Opus packets, decoded locally by the server. Press Play and use the player to mute or adjust your computer's volume.</p>
+        <audio controls preload="none" aria-label="Generated tone playback" data-tone-preview-player {{if eq $.TonePreviewDeviceID .ID}}src="/protect/tone-preview?attempt={{$.TonePreviewAttempt}}"{{end}}></audio>
+        <p data-tone-preview-error role="alert" hidden>Unable to play the generated audio on this computer. Check the browser and audio output, then try again.</p>
+        <p class="muted">This replay is not synchronized with the horn and may include packets that were not sent. Hearing it does not prove horn receipt or playback.</p>
+      </div>
       <noscript><small>Live transmission progress requires JavaScript. The test result appears after the request finishes.</small></noscript>
       <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace" hx-swap="innerHTML">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">

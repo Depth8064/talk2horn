@@ -1,11 +1,24 @@
 const toneMonitors = new WeakMap();
 
+document.addEventListener('error', event => {
+  if (!event.target.matches?.('[data-tone-preview-player]')) return;
+  const error = event.target.closest('[data-tone-preview]')?.querySelector('[data-tone-preview-error]');
+  if (error) error.hidden = false;
+}, true);
+document.addEventListener('play', event => {
+  if (!event.target.matches?.('[data-tone-preview-player]')) return;
+  const error = event.target.closest('[data-tone-preview]')?.querySelector('[data-tone-preview-error]');
+  if (error) error.hidden = true;
+}, true);
+
 function monitorTone(form, resuming = false) {
   if (toneMonitors.has(form)) return toneMonitors.get(form);
   const display = form.closest('article.device')?.querySelector('[data-tone-progress]') ?? form.parentElement.querySelector('[data-tone-progress]');
   const phase = display.querySelector('[data-tone-phase]');
   const count = display.querySelector('[data-tone-count]');
   const bar = display.querySelector('progress');
+  const preview = form.closest('article.device')?.querySelector('[data-tone-preview]');
+  const player = preview?.querySelector('[data-tone-preview-player]');
   const device = form.querySelector('input[name="device_id"]').value;
   const setPhase = message => { if (phase.textContent !== message) phase.textContent = message; };
   const clearProgress = () => { bar.max = 1; bar.value = 0; count.textContent = ''; };
@@ -22,6 +35,13 @@ function monitorTone(form, resuming = false) {
   display.hidden = false;
   bar.hidden = false;
   clearProgress();
+  if (!resuming && preview && player) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    preview.hidden = true;
+    preview.querySelector('[data-tone-preview-error]').hidden = true;
+  }
   setPhase('Waiting for the server to start the test.');
 
   async function poll() {
@@ -43,6 +63,11 @@ function monitorTone(form, resuming = false) {
         clearProgress();
         setPhase('Another horn test is running.');
       } else {
+        if (status.preview_ready && status.attempt && preview && player) {
+          const source = `/protect/tone-preview?attempt=${encodeURIComponent(status.attempt)}`;
+          if (player.getAttribute('src') !== source) player.setAttribute('src', source);
+          preview.hidden = false;
+        }
         const messages = {
           preparing: 'Preparing audio.',
           authorizing: 'Authorizing the audio session.',

@@ -301,7 +301,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   await page.goto('/');
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
   const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
-  const fragment = message => `<p role="alert">${message}</p>
+  const fragment = message => `<p role="alert">${message}</p><article class="device">
     <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-disabled-elt="find button" data-tone-form>
       <input type="hidden" name="csrf" value="${csrf}">
       <input type="hidden" name="connection_generation" value="${generation}">
@@ -317,12 +317,16 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <progress aria-label="Audio frames sent" max="1" value="0"></progress>
       <p data-tone-count></p>
     </div>
+    <div data-tone-preview hidden>
+      <audio controls preload="none" aria-label="Generated tone playback" data-tone-preview-player></audio>
+      <p data-tone-preview-error role="alert" hidden>Preview unavailable.</p>
+    </div>
     <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace">
       <input type="hidden" name="csrf" value="${csrf}">
       <input type="hidden" name="connection_generation" value="${generation}">
       <input type="hidden" name="device_id" value="fixture-horn">
       <button type="submit">Stop test tone</button>
-    </form>`;
+    </form></article>`;
   await page.route('**/settings/protect', route => route.fulfill({
     contentType: 'text/html', body: fragment('Check the horn volume first.'),
   }));
@@ -334,6 +338,12 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     if (progress === null) return route.fulfill({ status: 503 });
     return route.fulfill({ json: progress });
   });
+  const wav = Buffer.alloc(44 + 48000 * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
+  await page.route('**/protect/tone-preview?*', route => route.fulfill({ contentType: 'audio/wav', body: wav }));
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   await page.route('**/protect/test-tone', async route => {
@@ -367,6 +377,24 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   await play.click();
   await expect(play).toBeDisabled();
   await expect(page.locator('[data-tone-phase]')).toHaveText('Audio transport ready; playback is unverified.');
+  await expect(page.locator('[data-tone-preview]')).toBeHidden();
+  progress = { ...progress, preview_ready: true, attempt: 17 };
+  await expect(page.locator('[data-tone-preview]')).toBeVisible();
+  const player = page.locator('[data-tone-preview-player]');
+  await expect(player).toHaveAttribute('src', '/protect/tone-preview?attempt=17');
+  const played = await player.evaluate(async audio => {
+    audio.muted = true;
+    try { await audio.play(); return true; } catch { return false; }
+  });
+  if (!played && test.info().project.name === 'webkit') {
+    // Some Playwright WebKit builds lack WAV playback support.
+    await expect(page.locator('[data-tone-preview-error]')).toBeVisible();
+  } else {
+    expect(played).toBe(true);
+    await expect(player).toHaveJSProperty('paused', false);
+    await player.evaluate(audio => { audio.muted = false; audio.pause(); });
+    await expect(player).toHaveJSProperty('paused', true);
+  }
   const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session cookie only for this test.';
   progress = { ...progress, notice: compatibilityNotice };
   await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio transport ready; playback is unverified. ${compatibilityNotice}`);

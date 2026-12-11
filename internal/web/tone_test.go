@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"html/template"
@@ -19,6 +20,47 @@ import (
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
 )
+
+func TestTonePreviewUsesActualTransportPackets(t *testing.T) {
+	s := toneFixture(t)
+	var expected []byte
+	s.webRTCTone = func(ctx context.Context, _ *protect.Client, _ string, packets [][]byte, _ func(protect.ToneProgress)) error {
+		var err error
+		expected, err = audio.OpusPreviewWAV(packets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := httptest.NewRecorder()
+		s.toneStatus(status, httptest.NewRequest("GET", "/protect/tone-status", nil), auth.Session{})
+		if !strings.Contains(status.Body.String(), `"preview_ready":true`) {
+			t.Fatalf("preview not available during transport: %s", status.Body.String())
+		}
+		preview := httptest.NewRecorder()
+		s.serveTonePreview(preview, httptest.NewRequest("GET", "/protect/tone-preview?attempt=1", nil), auth.Session{})
+		if preview.Code != http.StatusOK || preview.Header().Get("Content-Type") != "audio/wav" || !bytes.Equal(preview.Body.Bytes(), expected) {
+			t.Fatal("preview does not match the transport packets")
+		}
+		return nil
+	}
+	response := httptest.NewRecorder()
+	s.testTone(response, testToneRequest(toneForm()), auth.Session{})
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "/protect/tone-preview?attempt=1") {
+		t.Fatal("completed test did not expose its preview")
+	}
+	preview := httptest.NewRecorder()
+	s.serveTonePreview(preview, httptest.NewRequest("GET", "/protect/tone-preview?attempt=2", nil), auth.Session{})
+	if preview.Code != http.StatusNotFound {
+		t.Fatalf("stale preview returned %d", preview.Code)
+	}
+	s.mu.Lock()
+	s.tonePreview = &tonePreview{attempt: 2, packets: [][]byte{{1}}}
+	s.mu.Unlock()
+	preview = httptest.NewRecorder()
+	s.serveTonePreview(preview, httptest.NewRequest("GET", "/protect/tone-preview?attempt=2", nil), auth.Session{})
+	if preview.Code != http.StatusInternalServerError {
+		t.Fatalf("invalid audio preview returned %d", preview.Code)
+	}
+}
 
 func toneFixture(t *testing.T) *server {
 	t.Helper()
