@@ -515,6 +515,18 @@ test. This is unverified against hardware.
   ID, audio on two tracks, and removal of all three stream IDs.
 - Without a second stream or talkback stream ID, behavior matches WEB-015.
 
+### WEB-017: Pulsed Test Tone
+
+The owner requested on 2026-12-11 that the solid tone become a beep because it
+is drowned out in the shop. The single tone pulses as 250 ms beeps with 250 ms
+gaps and 10 ms ramps, keeping 440 Hz, the 900 ms leading silence, the 300 ms
+tail and the whole-second duration setting. The packet count is unchanged.
+
+#### Acceptance Cases
+
+- Decoded audio shows beeps at the configured level and silence in each gap,
+  the lead-in and the tail.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).

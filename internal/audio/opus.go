@@ -16,8 +16,11 @@ const (
 	OpusClockRate     = 48000
 	opusPreRoll       = SampleRate * 900 / 1000
 	opusTail          = SampleRate * 300 / 1000
-	opusFadeSamples   = SampleRate / 5
-	opusPacketBuffer  = 1276
+	// The tone pulses as 250 ms beeps with 250 ms gaps so it stands out in noise.
+	opusBeepOn       = SampleRate / 4
+	opusBeepPeriod   = SampleRate / 2
+	opusBeepRamp     = SampleRate / 100
+	opusPacketBuffer = 1276
 )
 
 func OpusTone(ctx context.Context, options ToneOptions) ([][]byte, error) {
@@ -62,8 +65,13 @@ func OpusToneAtBitrate(ctx context.Context, options ToneOptions, bitrate int) ([
 				pcm[i] = 0
 				continue
 			}
-			envelope := math.Min(1, float64(sample)/opusFadeSamples)
-			envelope = math.Min(envelope, float64(toneSamples-sample)/opusFadeSamples)
+			phase := sample % opusBeepPeriod
+			if phase >= opusBeepOn {
+				pcm[i] = 0
+				continue
+			}
+			envelope := math.Min(1, float64(phase)/opusBeepRamp)
+			envelope = math.Min(envelope, float64(opusBeepOn-phase)/opusBeepRamp)
 			value := amplitude * envelope * math.Sin(2*math.Pi*440*float64(sample)/SampleRate)
 			pcm[i] = int16(math.Round(value * math.MaxInt16))
 		}

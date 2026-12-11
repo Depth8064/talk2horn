@@ -115,8 +115,8 @@ exports. Diagnostic checks and audio tests cannot run concurrently.</p>
 that the surrounding area is safe first, then check the sound and Opus format
 confirmations.
 Choose a digital peak level from 0% (silence) to 100% and a duration from 1
-to 30 seconds; defaults are 1% and one second. The 440 Hz tone has fades and
-900 ms of leading silence. It uses 48 kbps Opus over WebRTC, sending 20 ms
+to 30 seconds; defaults are 1% and one second. The 440 Hz tone beeps (250 ms on,
+250 ms off) after 900 ms of leading silence. It uses 48 kbps Opus over WebRTC, sending 20 ms
 packets. This is an amplifier warm-up
 interval, not a device-ready acknowledgement. Start low and increase gradually: 100% can be very loud and
 digital level does not determine physical loudness. Saved volume and alarms are not
