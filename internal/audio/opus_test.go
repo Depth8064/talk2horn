@@ -43,21 +43,21 @@ func TestOpusTonePacketsAndEnvelope(t *testing.T) {
 		}
 		return math.Sqrt(sum / float64(len(window)))
 	}
-	if rms(0, 0.8) > 20 || rms(2.05, 2.2) > 20 {
-		t.Fatal("Opus tone did not preserve the leading and trailing silence")
+	if rms(0, 0.8) > 20 || rms(2.05, 2.2) > 20 || rms(1.2, 1.35) > 20 {
+		t.Fatal("Opus tone did not preserve the leading, trailing and between-beep silence")
 	}
-	if middle := rms(1.3, 1.6); middle < 150 || middle > 350 {
+	if middle := rms(1.45, 1.6); middle < 150 || middle > 350 {
 		t.Fatalf("decoded 1%% tone RMS %f is silent or exceeds the conservative signal limit", middle)
 	}
 
 	crossings := 0
-	for i := int(1.3*SampleRate) + 1; i < int(1.6*SampleRate); i++ {
+	for i := int(1.45*SampleRate) + 1; i < int(1.6*SampleRate); i++ {
 		if samples[i] >= 0 && samples[i-1] < 0 {
 			crossings++
 		}
 	}
-	if crossings < 130 || crossings > 134 {
-		t.Fatalf("unexpected tone frequency: %d positive zero crossings in 300 ms", crossings)
+	if crossings < 63 || crossings > 69 {
+		t.Fatalf("unexpected tone frequency: %d positive zero crossings in 150 ms", crossings)
 	}
 }
 

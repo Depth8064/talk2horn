@@ -102,7 +102,7 @@
         {{else}}<p>No verified audio-format descriptor. See the error above; no format is assumed.</p>{{end}}
       </div>
       {{end}}
-      <p class="muted">Send a 440 Hz test tone over Opus/WebRTC. Playback is not verified. Lower the Protect volume and check the area first; 100% may be loud. This does not change volume or alarms.</p>
+      <p class="muted">Send a 440 Hz beeping test tone over Opus/WebRTC. Playback is not verified. Lower the Protect volume and check the area first; 100% may be loud. This does not change volume or alarms.</p>
       <form action="/protect/test-tone" method="post" hx-post="/protect/test-tone" hx-target="#workspace" hx-swap="innerHTML" hx-disabled-elt="find button" data-tone-form {{if and $.AudioTesting (eq $.AudioDeviceID .ID)}}data-tone-active{{end}}>
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="connection_generation" value="{{$.ConnectionGeneration}}">
