@@ -2,7 +2,13 @@ const toneMonitors = new WeakMap();
 const computerMonitor = { device: '', socket: null, context: null, gain: null, enabled: false, ready: false, nextTime: 0, error: '' };
 
 function updateComputerMonitor() {
-  for (const panel of document.querySelectorAll('[data-tone-listener]')) {
+  const panels = [...document.querySelectorAll('[data-tone-listener]')];
+  if (computerMonitor.socket && !panels.some(panel =>
+    panel.closest('article.device')?.querySelector('[name="device_id"]')?.value === computerMonitor.device)) {
+    closeComputerMonitor('');
+    return;
+  }
+  for (const panel of panels) {
     const device = panel.closest('article.device')?.querySelector('[name="device_id"]')?.value;
     const selected = computerMonitor.device === device;
     const on = selected && computerMonitor.enabled;

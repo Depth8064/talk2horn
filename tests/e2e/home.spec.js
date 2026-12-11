@@ -425,6 +425,7 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   expect(progressRequests).toBe(completedRequests);
   await page.getByRole('button', { name: 'Stop test tone' }).click();
   await expect(page.getByRole('status')).toContainText('No audio test is running');
+  expect(await page.evaluate(() => window.__monitorAudio.gain.gain.value)).toBe(0);
 });
 
 test('computer monitor plays streamed PCM through Web Audio', async ({ page }, testInfo) => {
