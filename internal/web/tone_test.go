@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"html/template"
 	"io"
@@ -18,7 +19,131 @@ import (
 	"github.com/Depth8064/talk2horn/internal/auth"
 	"github.com/Depth8064/talk2horn/internal/config"
 	"github.com/Depth8064/talk2horn/internal/protect"
+	"github.com/coder/websocket"
+	goopus "github.com/tphakala/go-opus/opus"
 )
+
+func TestToneMonitorStreamsOnlySentPackets(t *testing.T) {
+	s := toneFixture(t)
+	s.sessions = auth.NewManager()
+	token, session, err := s.sessions.Create()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.serveToneMonitor(w, r, session)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	header := http.Header{"Cookie": {(&http.Cookie{Name: sessionCookie, Value: token}).String()}}
+	socket, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.CloseNow()
+	if err := socket.Write(ctx, websocket.MessageText, []byte(`{"device_id":"private-id"}`)); err != nil {
+		t.Fatal(err)
+	}
+	kind, data, err := socket.Read(ctx)
+	if err != nil || kind != websocket.MessageText || string(data) != `{"type":"ready"}` {
+		t.Fatalf("monitor not ready: %s %v", data, err)
+	}
+	expected := make(chan [][]byte, 1)
+	advance := make(chan struct{})
+	s.webRTCTone = func(ctx context.Context, _ *protect.Client, _ string, packets [][]byte, progress func(protect.ToneProgress)) error {
+		expected <- packets[:55]
+		for i := 1; i <= 55; i++ {
+			progress(protect.ToneProgress{Phase: "sending", FramesSent: i, Total: len(packets)})
+			select {
+			case <-advance:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return errors.New("simulated transport failure")
+	}
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		s.testTone(httptest.NewRecorder(), testToneRequest(toneForm()), auth.Session{})
+	}()
+	packets := <-expected
+	decoder, err := goopus.NewDecoder(audio.SampleRate, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcm := make([]int16, audio.OpusFrameSamples)
+	var late *websocket.Conn
+	var peak int
+	for index, packet := range packets {
+		if _, err := decoder.Decode(packet, pcm); err != nil {
+			t.Fatal(err)
+		}
+		kind, data, err = socket.Read(ctx)
+		if err != nil || kind != websocket.MessageBinary || len(data) != len(pcm)*2 {
+			t.Fatalf("missing monitor audio: kind=%v length=%d data=%q error=%v", kind, len(data), data, err)
+		}
+		for i, sample := range pcm {
+			if int16(binary.LittleEndian.Uint16(data[i*2:])) != sample {
+				t.Fatal("monitor audio differs from sent packet")
+			}
+			value := int(sample)
+			if value < 0 {
+				value = -value
+			}
+			peak = max(peak, value)
+		}
+		if late != nil {
+			kind, data, err = late.Read(ctx)
+			if err != nil || kind != websocket.MessageBinary || len(data) != len(pcm)*2 {
+				t.Fatalf("late listener received invalid audio: %v", err)
+			}
+			for i, sample := range pcm {
+				if int16(binary.LittleEndian.Uint16(data[i*2:])) != sample {
+					t.Fatal("late listener audio differs from the current sent packet")
+				}
+			}
+		}
+		if index == 44 {
+			late, _, err = websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{HTTPHeader: header})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer late.CloseNow()
+			if err := late.Write(ctx, websocket.MessageText, []byte(`{"device_id":"private-id"}`)); err != nil {
+				t.Fatal(err)
+			}
+			kind, data, err = late.Read(ctx)
+			if err != nil || kind != websocket.MessageText || string(data) != `{"type":"ready"}` {
+				t.Fatalf("late listener did not start at current position: %s %v", data, err)
+			}
+		}
+		advance <- struct{}{}
+	}
+	if peak < 100 {
+		t.Fatalf("decoded transmitted beeps were unexpectedly quiet: peak %d", peak)
+	}
+	kind, data, err = socket.Read(ctx)
+	if err != nil || kind != websocket.MessageText || string(data) != `{"type":"end"}` {
+		t.Fatalf("monitor sent unsent audio or missed end: %s %v", data, err)
+	}
+	<-finished
+}
+
+func TestToneMonitorSlowListenerDoesNotBlock(t *testing.T) {
+	listener := &toneListener{deviceID: "horn", events: make(chan toneMonitorEvent, 1), overflow: make(chan struct{})}
+	s := &server{toneListeners: map[*toneListener]struct{}{listener: {}}}
+	s.mu.Lock()
+	s.publishToneMonitor("horn", toneMonitorEvent{kind: "packet"})
+	s.publishToneMonitor("horn", toneMonitorEvent{kind: "packet"})
+	s.mu.Unlock()
+	select {
+	case <-listener.overflow:
+	default:
+		t.Fatal("slow listener was not disconnected")
+	}
+}
 
 func toneFixture(t *testing.T) *server {
 	t.Helper()

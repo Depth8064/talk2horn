@@ -105,6 +105,7 @@ type server struct {
 	consoleInfo          protect.ConsoleInfo
 	tone                 *toneSession
 	toneAttempts         uint64
+	toneListeners        map[*toneListener]struct{}
 	encodeOpusTone       func(context.Context, audio.ToneOptions) ([][]byte, error)
 	webRTCTone           func(context.Context, *protect.Client, string, [][]byte, func(protect.ToneProgress)) error
 }
@@ -122,6 +123,7 @@ type toneSession struct {
 	totalFrames int
 	duration    int
 	level       int
+	packets     [][]byte
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -176,6 +178,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
 	mux.Handle("POST /protect/audio-descriptor", s.authorize(s.audioDescriptor))
 	mux.Handle("GET /protect/tone-status", s.authorize(s.toneStatus))
+	mux.Handle("GET /protect/tone-monitor", s.authorize(s.serveToneMonitor))
 	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
 	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
@@ -835,6 +838,8 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	if err == nil {
 		s.mu.Lock()
 		if !operation.stopped {
+			operation.packets = frames
+			s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "start"})
 			operation.phase = "connecting"
 			operation.totalFrames = len(frames)
 		}
@@ -854,6 +859,9 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 				operation.phase = progress.Phase
 				operation.framesSent = progress.FramesSent
 				operation.totalFrames = progress.Total
+				if progress.Phase == "sending" && progress.FramesSent > 0 && progress.FramesSent <= len(frames) {
+					s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "packet", packet: frames[progress.FramesSent-1]})
+				}
 			}
 			phase := operation.phase
 			s.mu.Unlock()
@@ -870,6 +878,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	stopped := operation.stopped
 	framesSent := operation.framesSent
 	phase := operation.phase
+	s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "end"})
 	s.tone = nil
 	s.signedIn = client.Authenticated()
 	s.mfaRequired = client.MFARequired()

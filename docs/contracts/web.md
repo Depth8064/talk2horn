@@ -527,6 +527,60 @@ tail and the whole-second duration setting. The packet count is unchanged.
 - Decoded audio shows beeps at the configured level and silence in each gap,
   the lead-in and the tail.
 
+### WEB-018: Browser Playback of Generated Test Audio
+
+Historical proposal superseded by WEB-019 before release. Its verification
+below applies to the earlier replay implementation, not the live monitor.
+
+The owner requested on 2026-12-11 a way to hear generated test audio on the
+computer, including during a horn test, to investigate inaudible output.
+The proposed monitor decodes the same pre-encoded Opus packets supplied to the
+horn transport into a browser-playable WAV. An authenticated operator can
+explicitly play, mute and adjust the computer output after generation, including
+during setup or transmission and after the test. The most recent generated
+preview is held in memory until the next test or server restart.
+
+The monitor is an independent replay, not a synchronized live feed or proof
+that any packet reached the horn; it can include packets never transmitted.
+Do not autoplay. Keep the existing horn sound confirmations, Stop and
+non-JavaScript test behavior. Preview errors must be visible and must not change
+the horn test outcome. No console credentials, device IDs or remote responses
+are included in the preview.
+
+#### Acceptance Cases
+
+- The WAV decodes the actual Opus packets passed to the transport, with the
+  same duration, level, beeps and silence.
+- The player appears after generation during an active test and remains usable
+  after completion or failure, subject to the next test replacing the preview.
+- Preview retrieval requires application authentication and rejects stale
+  attempt numbers; decoding failures return an error rather than silent audio.
+- Local playback starts only on user action and does not claim horn playback.
+
+### WEB-019: Live Computer Audio Monitor
+
+On 2026-12-11 the owner clarified that the computer should stream the audio
+with only a mute/unmute control, rather than replay a generated file. Replace
+the WEB-018 replay with a monitor of the same Opus packets after successful
+local WebRTC writes. It is muted by default; the operator can unmute before or
+during a test and mute again without affecting the horn. No prior sound is
+replayed when joining late. Browser and network buffering may cause delay;
+local monitoring is not proof of horn receipt or playback.
+
+The monitor requires application authentication and an eligible selected horn.
+Bound and isolate the monitor's queue so slow clients never block transmission;
+report monitor failures visibly without changing the horn test outcome. Keep
+existing confirmations and non-JavaScript horn tests.
+
+#### Acceptance Cases
+
+- A listener receives decoded samples from packets after successful local
+  writes, but no unsent packets, even if the test fails.
+- A muted-by-default control enables or silences computer audio without
+  requiring a separate playback action or affecting the horn test.
+- A slow or disconnected monitor does not stall the horn transmission.
+- Late listeners receive only subsequent audio, and errors are visible.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -768,6 +822,26 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-019, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
+`go test -race ./internal/web -run
+'TestToneMonitor|TestBootstrapAndRestart|TestSingleTone' -count=1`,
+`npm run test:e2e -- --grep 'tone test requires confirmation'`,
+`npm run test:smoke -- --grep 'computer monitor plays streamed PCM'`, and
+`mingw32-make docs` passed. The server test compares decoded samples from
+locally sent packets, including a late listener and an early transport failure.
+The Chromium test exercises a real Web Audio graph with simulated PCM, including
+mute; the equivalent real graph was not tested in Firefox, WebKit or mobile.
+No audible PC output or horn playback was verified.
+
+WEB-018, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
+`go test -race ./internal/audio ./internal/web -run
+'TestOpusPreview|TestTonePreview|TestToneCard|TestSingleTone|TestBootstrapAndRestart'
+-count=1`, `npm run test:e2e -- --grep 'tone test requires confirmation'`,
+`mingw32-make docs`, and `npm run contracts:check` passed. The browser test
+plays a muted WAV fixture in Chromium and Firefox; the Windows Playwright WebKit
+build reported unsupported playback and exercised the error message instead.
+Neither audible PC output nor horn playback was verified.
 
 WEB-016, 2026-12-10 on Windows amd64: `GOFLAGS=-p=1 make check` passed and
 `go test -race ./internal/protect -run TestWebRTCTone -skip ThirtySeconds
