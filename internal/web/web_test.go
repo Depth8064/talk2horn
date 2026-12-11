@@ -111,8 +111,8 @@ func TestBootstrapAndRestart(t *testing.T) {
 	if got := b.request("GET", "/protect/tone-status", nil, nil); got.Code != 303 || got.Header().Get("Location") != "/login" {
 		t.Fatal("unprotected tone status")
 	}
-	if got := b.request("GET", "/protect/tone-preview?attempt=1", nil, nil); got.Code != 303 || got.Header().Get("Location") != "/login" {
-		t.Fatal("unprotected tone preview")
+	if got := b.request("GET", "/protect/tone-monitor", nil, nil); got.Code != 303 || got.Header().Get("Location") != "/login" {
+		t.Fatal("unprotected tone monitor")
 	}
 	if got := b.login(initialPassword); got.Header().Get("Location") != "/password" {
 		t.Fatal("missing forced replacement")

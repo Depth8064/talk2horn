@@ -298,6 +298,28 @@ test('audio-format diagnostic is explicit, silent and recoverable', async ({ pag
 });
 
 test('tone test requires confirmation and exposes recoverable failures and stop', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.__monitorAudio = { gain: null, starts: 0 };
+    class TestAudio {
+      constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+      resume() { return Promise.resolve(); }
+      createGain() {
+        const gain = { gain: { value: 0 }, connect() {} };
+        window.__monitorAudio.gain = gain;
+        return gain;
+      }
+      createBuffer() { return { duration: 0.02, getChannelData: () => new Float32Array(480) }; }
+      createBufferSource() { return { connect() {}, disconnect() {}, start() { window.__monitorAudio.starts++; } }; }
+    }
+    window.AudioContext = TestAudio;
+  });
+  await page.routeWebSocket('**/protect/tone-monitor', socket => {
+    socket.onMessage(message => {
+      expect(JSON.parse(message).device_id).toBe('fixture-horn');
+      socket.send(JSON.stringify({ type: 'ready' }));
+      socket.send(Buffer.alloc(960));
+    });
+  });
   await page.goto('/');
   const csrf = await page.locator('input[name="csrf"]').first().inputValue();
   const generation = await page.locator('input[name="connection_generation"]').first().inputValue();
@@ -317,9 +339,9 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
       <progress aria-label="Audio frames sent" max="1" value="0"></progress>
       <p data-tone-count></p>
     </div>
-    <div data-tone-preview hidden>
-      <audio controls preload="none" aria-label="Generated tone playback" data-tone-preview-player></audio>
-      <p data-tone-preview-error role="alert" hidden>Preview unavailable.</p>
+    <div data-tone-listener>
+      <button type="button" data-tone-listen aria-pressed="false">Unmute computer monitor</button>
+      <p data-tone-listen-status role="status">Computer monitor muted.</p>
     </div>
     <form action="/protect/stop-tone" method="post" hx-post="/protect/stop-tone" hx-target="#workspace">
       <input type="hidden" name="csrf" value="${csrf}">
@@ -338,12 +360,6 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
     if (progress === null) return route.fulfill({ status: 503 });
     return route.fulfill({ json: progress });
   });
-  const wav = Buffer.alloc(44 + 48000 * 2);
-  wav.write('RIFF', 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write('WAVEfmt ', 8);
-  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22);
-  wav.writeUInt32LE(24000, 24); wav.writeUInt32LE(48000, 28); wav.writeUInt16LE(2, 32);
-  wav.writeUInt16LE(16, 34); wav.write('data', 36); wav.writeUInt32LE(wav.length - 44, 40);
-  await page.route('**/protect/tone-preview?*', route => route.fulfill({ contentType: 'audio/wav', body: wav }));
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   await page.route('**/protect/test-tone', async route => {
@@ -364,6 +380,13 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   }));
   await fillConnection(page);
   await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await page.getByRole('button', { name: 'Unmute computer monitor' }).click();
+  await expect(page.locator('[data-tone-listen-status]')).toHaveText('Computer monitor ready.');
+  await expect.poll(() => page.evaluate(() => window.__monitorAudio.starts)).toBe(1);
+  expect(await page.evaluate(() => window.__monitorAudio.gain.gain.value)).toBe(1);
+  await page.getByRole('button', { name: 'Mute computer monitor' }).click();
+  expect(await page.evaluate(() => window.__monitorAudio.gain.gain.value)).toBe(0);
+  await page.getByRole('button', { name: 'Unmute computer monitor' }).click();
   const play = page.getByRole('button', { name: 'Play test tone' });
   await play.click();
   expect(requests).toBe(0);
@@ -377,24 +400,6 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   await play.click();
   await expect(play).toBeDisabled();
   await expect(page.locator('[data-tone-phase]')).toHaveText('Audio transport ready; playback is unverified.');
-  await expect(page.locator('[data-tone-preview]')).toBeHidden();
-  progress = { ...progress, preview_ready: true, attempt: 17 };
-  await expect(page.locator('[data-tone-preview]')).toBeVisible();
-  const player = page.locator('[data-tone-preview-player]');
-  await expect(player).toHaveAttribute('src', '/protect/tone-preview?attempt=17');
-  const played = await player.evaluate(async audio => {
-    audio.muted = true;
-    try { await audio.play(); return true; } catch { return false; }
-  });
-  if (!played && test.info().project.name === 'webkit') {
-    // Some Playwright WebKit builds lack WAV playback support.
-    await expect(page.locator('[data-tone-preview-error]')).toBeVisible();
-  } else {
-    expect(played).toBe(true);
-    await expect(player).toHaveJSProperty('paused', false);
-    await player.evaluate(audio => { audio.muted = false; audio.pause(); });
-    await expect(player).toHaveJSProperty('paused', true);
-  }
   const compatibilityNotice = 'Protect token endpoint returned HTTP 404; using the signed-in session cookie only for this test.';
   progress = { ...progress, notice: compatibilityNotice };
   await expect(page.locator('[data-tone-phase]')).toHaveText(`Audio transport ready; playback is unverified. ${compatibilityNotice}`);
@@ -420,6 +425,67 @@ test('tone test requires confirmation and exposes recoverable failures and stop'
   expect(progressRequests).toBe(completedRequests);
   await page.getByRole('button', { name: 'Stop test tone' }).click();
   await expect(page.getByRole('status')).toContainText('No audio test is running');
+});
+
+test('computer monitor plays streamed PCM through Web Audio', async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== 'chromium', 'Real Web Audio graph is exercised in Chromium.');
+  await page.addInitScript(() => {
+    const NativeAudioContext = window.AudioContext;
+    window.AudioContext = class extends NativeAudioContext {
+      constructor() {
+        super();
+        const analyser = this.createAnalyser();
+        analyser.connect(this.destination);
+        const makeGain = this.createGain.bind(this);
+        this.createGain = () => {
+          const gain = makeGain();
+          const connect = gain.connect.bind(gain);
+          gain.connect = () => connect(analyser);
+          return gain;
+        };
+        window.__monitorAnalyser = analyser;
+      }
+    };
+  });
+  await page.routeWebSocket('**/protect/tone-monitor', socket => {
+    let active = true;
+    socket.onClose(() => { active = false; });
+    socket.onMessage(async () => {
+      socket.send(JSON.stringify({ type: 'ready' }));
+      for (let frame = 0; frame < 100 && active; frame++) {
+        const pcm = Buffer.alloc(960);
+        for (let i = 0; i < 480; i++) {
+          pcm.writeInt16LE(Math.round(16000 * Math.sin(2 * Math.PI * 440 * (frame * 480 + i) / 24000)), i * 2);
+        }
+        socket.send(pcm);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    });
+  });
+  await page.goto('/');
+  await page.route('**/settings/protect', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<article class="device"><form><input name="device_id" value="horn"></form>
+      <div data-tone-listener><button type="button" data-tone-listen>Unmute computer monitor</button>
+      <p data-tone-listen-status role="status"></p></div></article>`,
+  }));
+  await fillConnection(page);
+  await page.getByRole('button', { name: 'Save connection', exact: true }).click();
+  await page.getByRole('button', { name: 'Unmute computer monitor' }).click();
+  await expect(page.locator('[data-tone-listen-status]')).toHaveText('Computer monitor ready.');
+  await expect.poll(() => page.evaluate(() => {
+    const analyser = window.__monitorAnalyser;
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    return Math.max(...samples.map(Math.abs));
+  }), { timeout: 5000 }).toBeGreaterThan(0.01);
+  await page.getByRole('button', { name: 'Mute computer monitor' }).click();
+  await expect.poll(() => page.evaluate(() => {
+    const analyser = window.__monitorAnalyser;
+    const samples = new Float32Array(analyser.fftSize);
+    analyser.getFloatTimeDomainData(samples);
+    return Math.max(...samples.map(Math.abs));
+  }), { timeout: 5000 }).toBeLessThan(0.001);
 });
 
 test('tone progress reports an unknown outcome if the test request fails', async ({ page }) => {

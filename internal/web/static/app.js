@@ -1,15 +1,116 @@
 const toneMonitors = new WeakMap();
+const computerMonitor = { device: '', socket: null, context: null, gain: null, enabled: false, ready: false, nextTime: 0, error: '' };
 
-document.addEventListener('error', event => {
-  if (!event.target.matches?.('[data-tone-preview-player]')) return;
-  const error = event.target.closest('[data-tone-preview]')?.querySelector('[data-tone-preview-error]');
-  if (error) error.hidden = false;
-}, true);
-document.addEventListener('play', event => {
-  if (!event.target.matches?.('[data-tone-preview-player]')) return;
-  const error = event.target.closest('[data-tone-preview]')?.querySelector('[data-tone-preview-error]');
-  if (error) error.hidden = true;
-}, true);
+function updateComputerMonitor() {
+  for (const panel of document.querySelectorAll('[data-tone-listener]')) {
+    const device = panel.closest('article.device')?.querySelector('[name="device_id"]')?.value;
+    const selected = computerMonitor.device === device;
+    const on = selected && computerMonitor.enabled;
+    const button = panel.querySelector('[data-tone-listen]');
+    button.textContent = on ? 'Mute computer monitor' : 'Unmute computer monitor';
+    button.setAttribute('aria-pressed', String(on));
+    panel.querySelector('[data-tone-listen-status]').textContent = selected && computerMonitor.error
+      ? computerMonitor.error
+      : on ? (computerMonitor.ready ? 'Computer monitor ready.' : 'Connecting computer monitor.')
+        : 'Computer monitor muted. Unmute and wait until ready before starting a test.';
+  }
+}
+
+function closeComputerMonitor(message) {
+  const socket = computerMonitor.socket;
+  computerMonitor.socket = null;
+  socket?.close();
+  if (computerMonitor.gain) computerMonitor.gain.gain.value = 0;
+  computerMonitor.enabled = false;
+  computerMonitor.ready = false;
+  computerMonitor.error = message;
+  computerMonitor.nextTime = 0;
+  updateComputerMonitor();
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-tone-listen]');
+  if (!button) return;
+  const device = button.closest('article.device').querySelector('[name="device_id"]').value;
+  if (computerMonitor.device === device && computerMonitor.socket) {
+    computerMonitor.enabled = !computerMonitor.enabled;
+    computerMonitor.gain.gain.value = computerMonitor.enabled ? 1 : 0;
+    computerMonitor.error = '';
+    updateComputerMonitor();
+    return;
+  }
+  closeComputerMonitor('');
+  computerMonitor.device = device;
+  computerMonitor.enabled = true;
+  try {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) throw new Error('Audio unavailable');
+    if (!computerMonitor.context) {
+      computerMonitor.context = new Audio();
+      computerMonitor.gain = computerMonitor.context.createGain();
+      computerMonitor.gain.connect(computerMonitor.context.destination);
+    }
+    computerMonitor.gain.gain.value = 1;
+    const resumed = computerMonitor.context.resume();
+    const url = new URL('/protect/tone-monitor', window.location.href);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    computerMonitor.socket = socket;
+    socket.binaryType = 'arraybuffer';
+    resumed.catch(() => {
+      if (computerMonitor.socket === socket) closeComputerMonitor('Computer audio could not start. Check browser permissions and try again.');
+    });
+    socket.onopen = () => {
+      if (computerMonitor.socket === socket) socket.send(JSON.stringify({ device_id: device }));
+    };
+    socket.onmessage = event => {
+      if (computerMonitor.socket !== socket) return;
+      if (typeof event.data === 'string') {
+        try {
+          const message = JSON.parse(event.data);
+          if (message.type === 'ready') computerMonitor.ready = true;
+          if (message.type === 'end') computerMonitor.nextTime = 0;
+          updateComputerMonitor();
+        } catch { closeComputerMonitor('Computer monitor received an invalid response.'); }
+        return;
+      }
+      if (!(event.data instanceof ArrayBuffer) || event.data.byteLength !== 960) {
+        closeComputerMonitor('Computer monitor received invalid audio.');
+        return;
+      }
+      const context = computerMonitor.context;
+      if (context.state !== 'running') {
+        closeComputerMonitor('Computer audio stopped. Unmute again to reconnect.');
+        return;
+      }
+      const start = Math.max(context.currentTime + 0.06, computerMonitor.nextTime);
+      if (start > context.currentTime + 0.3) {
+        closeComputerMonitor('Computer monitor fell behind. Unmute again to reconnect.');
+        return;
+      }
+      const samples = new DataView(event.data);
+      const buffer = context.createBuffer(1, 480, 24000);
+      const channel = buffer.getChannelData(0);
+      for (let i = 0; i < channel.length; i++) channel[i] = samples.getInt16(i * 2, true) / 32768;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(computerMonitor.gain);
+      source.onended = () => source.disconnect();
+      source.start(start);
+      computerMonitor.nextTime = start + buffer.duration;
+    };
+    socket.onclose = () => {
+      if (computerMonitor.socket === socket) closeComputerMonitor('Computer monitor disconnected. Unmute again to reconnect.');
+    };
+    socket.onerror = () => {
+      if (computerMonitor.socket === socket) closeComputerMonitor('Computer monitor connection failed. Unmute again to reconnect.');
+    };
+    updateComputerMonitor();
+  } catch {
+    closeComputerMonitor('Computer audio is unavailable in this browser.');
+  }
+});
+document.addEventListener('htmx:afterSwap', updateComputerMonitor);
 
 function monitorTone(form, resuming = false) {
   if (toneMonitors.has(form)) return toneMonitors.get(form);
@@ -17,8 +118,6 @@ function monitorTone(form, resuming = false) {
   const phase = display.querySelector('[data-tone-phase]');
   const count = display.querySelector('[data-tone-count]');
   const bar = display.querySelector('progress');
-  const preview = form.closest('article.device')?.querySelector('[data-tone-preview]');
-  const player = preview?.querySelector('[data-tone-preview-player]');
   const device = form.querySelector('input[name="device_id"]').value;
   const setPhase = message => { if (phase.textContent !== message) phase.textContent = message; };
   const clearProgress = () => { bar.max = 1; bar.value = 0; count.textContent = ''; };
@@ -35,13 +134,6 @@ function monitorTone(form, resuming = false) {
   display.hidden = false;
   bar.hidden = false;
   clearProgress();
-  if (!resuming && preview && player) {
-    player.pause();
-    player.removeAttribute('src');
-    player.load();
-    preview.hidden = true;
-    preview.querySelector('[data-tone-preview-error]').hidden = true;
-  }
   setPhase('Waiting for the server to start the test.');
 
   async function poll() {
@@ -63,11 +155,6 @@ function monitorTone(form, resuming = false) {
         clearProgress();
         setPhase('Another horn test is running.');
       } else {
-        if (status.preview_ready && status.attempt && preview && player) {
-          const source = `/protect/tone-preview?attempt=${encodeURIComponent(status.attempt)}`;
-          if (player.getAttribute('src') !== source) player.setAttribute('src', source);
-          preview.hidden = false;
-        }
         const messages = {
           preparing: 'Preparing audio.',
           authorizing: 'Authorizing the audio session.',

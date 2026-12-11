@@ -56,8 +56,6 @@ type pageData struct {
 	ToneLevel            int
 	ToneDuration         int
 	ToneResult           string
-	TonePreviewDeviceID  string
-	TonePreviewAttempt   uint64
 	DescriptorDeviceID   string
 	DescriptorHTTPStatus int
 	TalkbackDescriptor   *protect.TalkbackDescriptor
@@ -107,7 +105,7 @@ type server struct {
 	consoleInfo          protect.ConsoleInfo
 	tone                 *toneSession
 	toneAttempts         uint64
-	tonePreview          *tonePreview
+	toneListeners        map[*toneListener]struct{}
 	encodeOpusTone       func(context.Context, audio.ToneOptions) ([][]byte, error)
 	webRTCTone           func(context.Context, *protect.Client, string, [][]byte, func(protect.ToneProgress)) error
 }
@@ -125,15 +123,7 @@ type toneSession struct {
 	totalFrames int
 	duration    int
 	level       int
-}
-
-type tonePreview struct {
-	attempt  uint64
-	deviceID string
-	packets  [][]byte
-	once     sync.Once
-	wav      []byte
-	err      error
+	packets     [][]byte
 }
 
 func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
@@ -188,7 +178,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	mux.Handle("GET /protect/diagnostics", s.authorize(s.diagnostics))
 	mux.Handle("POST /protect/audio-descriptor", s.authorize(s.audioDescriptor))
 	mux.Handle("GET /protect/tone-status", s.authorize(s.toneStatus))
-	mux.Handle("GET /protect/tone-preview", s.authorize(s.serveTonePreview))
+	mux.Handle("GET /protect/tone-monitor", s.authorize(s.serveToneMonitor))
 	mux.Handle("POST /protect/test-tone", s.authorize(s.testTone))
 	mux.Handle("POST /protect/stop-tone", s.authorize(s.stopTone))
 	static := http.StripPrefix("/static/", http.FileServerFS(assets))
@@ -205,7 +195,7 @@ func Handler(cfg config.Config, logger *slog.Logger) (http.Handler, error) {
 	protected := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		protected.ServeHTTP(w, r)
@@ -422,10 +412,6 @@ func (s *server) data(session auth.Session) pageData {
 		ConsoleInfo: s.consoleInfo, AudioTesting: s.tone != nil, ToneLevel: 1, ToneDuration: 1}
 	if s.tone != nil {
 		data.AudioDeviceID = s.tone.deviceID
-	}
-	if s.tonePreview != nil {
-		data.TonePreviewDeviceID = s.tonePreview.deviceID
-		data.TonePreviewAttempt = s.tonePreview.attempt
 	}
 	if !s.discoveredAt.IsZero() {
 		data.LastDiscovery = s.discoveredAt.UTC().Format("2006-01-02 15:04:05 UTC")
@@ -743,16 +729,15 @@ func (s *server) audioDescriptor(w http.ResponseWriter, r *http.Request, session
 
 func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Session) {
 	status := struct {
-		Phase        string `json:"phase"`
-		DeviceID     string `json:"device_id,omitempty"`
-		Codec        string `json:"codec,omitempty"`
-		FramesSent   int    `json:"frames_sent"`
-		TotalFrames  int    `json:"total_frames"`
-		Duration     int    `json:"duration"`
-		Level        int    `json:"level"`
-		Attempt      uint64 `json:"attempt,omitempty"`
-		Notice       string `json:"notice,omitempty"`
-		PreviewReady bool   `json:"preview_ready"`
+		Phase       string `json:"phase"`
+		DeviceID    string `json:"device_id,omitempty"`
+		Codec       string `json:"codec,omitempty"`
+		FramesSent  int    `json:"frames_sent"`
+		TotalFrames int    `json:"total_frames"`
+		Duration    int    `json:"duration"`
+		Level       int    `json:"level"`
+		Attempt     uint64 `json:"attempt,omitempty"`
+		Notice      string `json:"notice,omitempty"`
 	}{Phase: "idle"}
 	s.mu.Lock()
 	if operation := s.tone; operation != nil {
@@ -764,7 +749,6 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 		status.Duration = operation.duration
 		status.Level = operation.level
 		status.Attempt = operation.attempt
-		status.PreviewReady = s.tonePreview != nil && s.tonePreview.attempt == operation.attempt
 		if operation.authMode == protect.TalkbackAuthSession404 {
 			status.Notice = toneCompatibilityNotice
 		}
@@ -774,31 +758,6 @@ func (s *server) toneStatus(w http.ResponseWriter, _ *http.Request, _ auth.Sessi
 	if err := json.NewEncoder(w).Encode(status); err != nil {
 		s.logger.Warn("writing tone status failed", "error", err)
 	}
-}
-
-func (s *server) serveTonePreview(w http.ResponseWriter, r *http.Request, _ auth.Session) {
-	attempt, err := strconv.ParseUint(r.URL.Query().Get("attempt"), 10, 64)
-	if err != nil || attempt == 0 {
-		http.Error(w, "Invalid tone preview attempt.", http.StatusBadRequest)
-		return
-	}
-	s.mu.Lock()
-	preview := s.tonePreview
-	s.mu.Unlock()
-	if preview == nil || preview.attempt != attempt {
-		http.Error(w, "Tone preview is no longer available.", http.StatusNotFound)
-		return
-	}
-	preview.once.Do(func() {
-		preview.wav, preview.err = audio.OpusPreviewWAV(preview.packets)
-	})
-	if preview.err != nil {
-		s.logger.Warn("tone preview decoding failed", "error", preview.err)
-		http.Error(w, "Unable to decode the generated tone.", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "audio/wav")
-	http.ServeContent(w, r, "tone.wav", time.Time{}, bytes.NewReader(preview.wav))
 }
 
 func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options audio.ToneOptions) (*protect.Client, *toneSession, error) {
@@ -822,7 +781,6 @@ func (s *server) beginTone(r *http.Request, cancel context.CancelFunc, options a
 		return nil, nil, errors.New("confirm that this test will emit sound and that the horn's volume and surroundings are safe")
 	}
 	s.toneAttempts++
-	s.tonePreview = nil
 	operation := &toneSession{deviceID: deviceID, cancel: cancel, done: make(chan struct{}),
 		phase: "preparing", duration: options.DurationSeconds, level: options.LevelPercent,
 		attempt: s.toneAttempts, codec: "opus"}
@@ -880,7 +838,8 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	if err == nil {
 		s.mu.Lock()
 		if !operation.stopped {
-			s.tonePreview = &tonePreview{attempt: operation.attempt, deviceID: deviceID, packets: frames}
+			operation.packets = frames
+			s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "start"})
 			operation.phase = "connecting"
 			operation.totalFrames = len(frames)
 		}
@@ -900,6 +859,9 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 				operation.phase = progress.Phase
 				operation.framesSent = progress.FramesSent
 				operation.totalFrames = progress.Total
+				if progress.Phase == "sending" && progress.FramesSent > 0 && progress.FramesSent <= len(frames) {
+					s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "packet", packet: frames[progress.FramesSent-1]})
+				}
 			}
 			phase := operation.phase
 			s.mu.Unlock()
@@ -916,6 +878,7 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 	stopped := operation.stopped
 	framesSent := operation.framesSent
 	phase := operation.phase
+	s.publishToneMonitor(deviceID, toneMonitorEvent{kind: "end"})
 	s.tone = nil
 	s.signedIn = client.Authenticated()
 	s.mfaRequired = client.MFARequired()
