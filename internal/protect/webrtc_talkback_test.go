@@ -25,7 +25,7 @@ func TestWebRTCToneNegotiatesAndSends(t *testing.T) {
 	if testing.Short() {
 		t.Skip("WebRTC integration requires local UDP and real-time pacing")
 	}
-	for _, mode := range []string{"matching_track", "doorbell", "doorbell_unrelated_followup", "doorbell_missing_followup", "peer_closes", "unauthorized_split", "forbidden_split", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
+	for _, mode := range []string{"matching_track", "native_same_stream", "doorbell", "doorbell_unrelated_followup", "doorbell_missing_followup", "peer_closes", "unauthorized_split", "forbidden_split", "unrelated_track", "raw_json", "invalid_json", "invalid_fields", "string_message"} {
 		t.Run(mode, func(t *testing.T) {
 			testWebRTCToneNegotiation(t, mode)
 		})
@@ -103,6 +103,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	var received atomic.Int32
 	removed := make(chan struct{}, 8)
 	var removedIDs, receivingStreams sync.Map
+	var livestreamRequests atomic.Int32
 	talkbackPaths := make(chan string, 4)
 	serverErrors := make(chan error, 10)
 	fail := func(err error) {
@@ -199,20 +200,20 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 					}
 					status := 200
 					msid := "stream-id"
-					isSecond := strings.Contains(request.Path, "channel=2")
-					if isSecond {
-						if isDoorbell {
-							msid = "second-id"
-						} else {
-							status = 404
+					isTalkback := strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/talkback?")
+					if strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/livestream?") {
+						if livestreamRequests.Add(1) != 1 || !strings.Contains(request.Path, "channel=1") {
+							fail(errors.New("unexpected livestream request"))
+							return
 						}
 					}
-					isTalkback := strings.HasPrefix(request.Path, "/proxy/protect/api/tcp/talkback?")
 					if isTalkback {
 						talkbackPaths <- request.Path
 						status = 500
 						if isDoorbell {
 							status, msid = 200, "talk-id"
+						} else if mode == "native_same_stream" {
+							status = 200
 						} else if mode == "unauthorized_split" {
 							status = 401
 						} else if mode == "forbidden_split" {
@@ -263,10 +264,10 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						fail(err)
 						return
 					}
-					if isSecond {
+					if isTalkback && mode == "native_same_stream" {
 						return
 					}
-					if mode != "matching_track" && !isDoorbell && mode != "peer_closes" && mode != "long_tone" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
+					if mode != "matching_track" && mode != "native_same_stream" && !isDoorbell && mode != "peer_closes" && mode != "long_tone" && mode != "unauthorized_split" && mode != "forbidden_split" && mode != "unrelated_track" {
 						return
 					}
 					streamID := "audio-stream." + msid
@@ -274,7 +275,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 						streamID = "audio-stream.private-other"
 					}
 					if (mode == "doorbell_unrelated_followup" || mode == "doorbell_missing_followup") && isTalkback {
-						streamID = "audio-stream.second-id"
+						streamID = "audio-stream.unrelated-id"
 						awaitingFollowupAnswer.Store(mode == "doorbell_unrelated_followup")
 					}
 					remoteTrack, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{
@@ -455,12 +456,18 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	var bodyCategory string
 	var cleanupSent int
 	var assigned, unassigned, sentBeforeAssignment bool
-	if mode != "long_tone" && !isDoorbell && mode != "peer_closes" {
+	var responseAt, firstSendAt time.Time
+	if isDoorbell {
+		frames = frames[:10]
+	} else if mode != "long_tone" && mode != "peer_closes" {
 		frames = frames[:3]
 	}
 	err = client.TestWebRTCTone(ctx, "device", frames, func(progress ToneProgress) {
 		if progress.Phase == "sending" {
 			sent = progress.FramesSent
+			if firstSendAt.IsZero() {
+				firstSendAt = time.Now()
+			}
 			sentBeforeAssignment = sentBeforeAssignment || !assigned
 		}
 		if progress.Stage == "webrtc_cleanup_failed" {
@@ -474,6 +481,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		}
 		if progress.Stage == "webrtc_talkback" && progress.HTTPStatus != 0 {
 			status = progress.HTTPStatus
+			responseAt = time.Now()
 		}
 		if progress.TalkbackBody != "" {
 			bodyCategory = progress.TalkbackBody
@@ -523,7 +531,7 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		}
 		return
 	}
-	if mode != "matching_track" && mode != "long_tone" && !isDoorbell {
+	if mode != "matching_track" && mode != "native_same_stream" && mode != "long_tone" && !isDoorbell {
 		var setup *TalkbackSetupError
 		if !errors.As(err, &setup) || setup.Stage != "webrtc_channels" || setup.WebRTCChannels == nil {
 			t.Fatalf("missing channel diagnostics: %v", err)
@@ -551,6 +559,35 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case path := <-talkbackPaths:
+		if !strings.Contains(path, "msId=stream-id") || livestreamRequests.Load() != 1 {
+			t.Fatal("talkback did not use the sole livestream")
+		}
+	default:
+		t.Fatal("talkback was not requested")
+	}
+	if mode == "native_same_stream" {
+		if status != 200 || bodyCategory != "stream_id" || assigned || unassigned || firstSendAt.IsZero() ||
+			responseAt.IsZero() || firstSendAt.Sub(responseAt) > time.Second {
+			t.Fatalf("same-stream response delayed or misreported transmission: status=%d body=%q assigned=%v unassigned=%v delay=%s",
+				status, bodyCategory, assigned, unassigned, firstSendAt.Sub(responseAt))
+		}
+		select {
+		case <-packets:
+		case <-ctx.Done():
+			t.Fatal("no WebRTC RTP packets reached the test peer")
+		}
+		select {
+		case <-removed:
+		case <-ctx.Done():
+			t.Fatal("WebRTC stream was not removed")
+		}
+		if _, ok := removedIDs.Load("stream-id"); !ok {
+			t.Fatal("the sole livestream was not removed")
+		}
+		return
+	}
 	if mode == "long_tone" && (sent != 1560 || received.Load() < 1500) {
 		t.Fatalf("long tone sent %d packets and peer received %d", sent, received.Load())
 	}
@@ -567,14 +604,6 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 		if status != 200 || bodyCategory != "stream_id" {
 			t.Fatalf("talkback response not reported: %d %q", status, bodyCategory)
 		}
-		select {
-		case path := <-talkbackPaths:
-			if !strings.Contains(path, "msId=second-id") {
-				t.Fatalf("talkback did not use the second stream: %s", path)
-			}
-		default:
-			t.Fatal("talkback was not requested")
-		}
 		deadline := time.Now().Add(5 * time.Second)
 		lastState := ""
 		for time.Now().Before(deadline) {
@@ -582,11 +611,10 @@ func testWebRTCToneNegotiation(t *testing.T, mode string) {
 			streams := 0
 			receivingStreams.Range(func(_, _ any) bool { streams++; return true })
 			talk = streams >= 2
-			_, second := removedIDs.Load("second-id")
 			_, talkRemoved := removedIDs.Load("talk-id")
 			_, first := removedIDs.Load("stream-id")
-			lastState = fmt.Sprintf("streams=%d second=%v talkRemoved=%v first=%v", streams, second, talkRemoved, first)
-			if talk && second && talkRemoved && first {
+			lastState = fmt.Sprintf("streams=%d talkRemoved=%v first=%v", streams, talkRemoved, first)
+			if talk && talkRemoved && first {
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
