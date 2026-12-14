@@ -854,9 +854,11 @@ streamed PCM' --repeat-each=3`, `GOFLAGS=-p=1 mingw32-make check`, and
 `mingw32-make docs` passed. The full check initially failed the Chromium
 Web Audio analyser assertion; the focused test passed three repeats and the
 subsequent full check passed. Peer recovery was validated with simulated states
-and a simulated WebRTC peer. The operator's logs establish a local peer
-disconnect after HTTP 200, but do not establish its cause or prove horn receipt
-or playback.
+in the reconnect helper; normal transmission was exercised with a simulated
+WebRTC peer. The resumed send schedule and reservation release after a
+disconnect were not tested end-to-end. The operator's logs establish a local
+peer disconnect after HTTP 200, but do not establish its cause or prove horn
+receipt or playback.
 
 WEB-019, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
 `go test -race ./internal/web -run
