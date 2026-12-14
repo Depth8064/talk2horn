@@ -581,6 +581,29 @@ existing confirmations and non-JavaScript horn tests.
 - A slow or disconnected monitor does not stall the horn transmission.
 - Late listeners receive only subsequent audio, and errors are visible.
 
+### WEB-020: Recover Brief WebRTC Peer Disconnects
+
+The owner provided Protect logs on 2026-12-14 showing a successful WebRTC
+bootstrap, livestream and HTTP 200 talkback response, followed by transmission
+stopping after the first packet with `WebRTC audio peer disconnected`. This
+confirms a local WebRTC peer state change, not why it changed or whether the
+horn received a packet.
+
+Do not treat the transient `disconnected` peer state as immediately terminal.
+Pause packet writes while waiting for reconnection, bounded by the remaining
+WEB-013 scheduling-drift allowance and at most three seconds. Resume pacing
+from the recovered connection without bursting packets. A failed or closed
+peer, expired grace, cancellation or overall deadline still terminates the
+test with a sanitized state-specific error. Keep local-send progress honest:
+the written packet count does not prove remote receipt.
+
+#### Acceptance Cases
+
+- Simulated disconnect then reconnect resumes the send schedule within the
+  allowed grace; no packet burst occurs.
+- Failed/closed states and an expired grace stop with a useful sanitized error.
+- Cancellation during the wait exits promptly and releases the test reservation.
+
 ## Dependencies
 
 Depends on REPO-004, REPO-007, and REPO-008 in [REPO](repo.md).
@@ -822,6 +845,20 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-020, 2026-12-14 on Windows amd64: `go test -race ./internal/protect
+-run '^TestWebRTCPeerReconnectWait$' -count=5`,
+`go test ./internal/protect -run '^TestWebRTCToneNegotiatesAndSends$' -skip
+ThirtySeconds -count=1`, `npm run test:smoke -- --grep 'computer monitor plays
+streamed PCM' --repeat-each=3`, `GOFLAGS=-p=1 mingw32-make check`, and
+`mingw32-make docs` passed. The full check initially failed the Chromium
+Web Audio analyser assertion; the focused test passed three repeats and the
+subsequent full check passed. Peer recovery was validated with simulated states
+in the reconnect helper; normal transmission was exercised with a simulated
+WebRTC peer. The resumed send schedule and reservation release after a
+disconnect were not tested end-to-end. The operator's logs establish a local
+peer disconnect after HTTP 200, but do not establish its cause or prove horn
+receipt or playback.
 
 WEB-019, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
 `go test -race ./internal/web -run

@@ -39,6 +39,57 @@ func TestWebRTCToneThirtySeconds(t *testing.T) {
 	testWebRTCToneNegotiation(t, "long_tone")
 }
 
+func TestWebRTCPeerReconnectWait(t *testing.T) {
+	var state atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for _, initial := range []webrtc.PeerConnectionState{
+		webrtc.PeerConnectionStateDisconnected, webrtc.PeerConnectionStateConnecting,
+	} {
+		t.Run(initial.String(), func(t *testing.T) {
+			state.Store(int32(initial))
+			go func() {
+				time.Sleep(40 * time.Millisecond)
+				state.Store(int32(webrtc.PeerConnectionStateConnected))
+			}()
+			start := time.Now()
+			disconnectedAt, err := waitWebRTCPeerReconnect(ctx, func() webrtc.PeerConnectionState {
+				return webrtc.PeerConnectionState(state.Load())
+			}, 250*time.Millisecond)
+			if err != nil || disconnectedAt.IsZero() || time.Since(start) < 30*time.Millisecond {
+				t.Fatalf("temporary disconnect did not recover: %v", err)
+			}
+		})
+	}
+
+	for _, terminal := range []webrtc.PeerConnectionState{
+		webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed,
+	} {
+		state.Store(int32(terminal))
+		if _, err := waitWebRTCPeerReconnect(ctx, func() webrtc.PeerConnectionState {
+			return webrtc.PeerConnectionState(state.Load())
+		}, time.Second); err == nil || !strings.Contains(err.Error(), terminal.String()) {
+			t.Errorf("terminal peer state %s was not reported: %v", terminal, err)
+		}
+	}
+
+	state.Store(int32(webrtc.PeerConnectionStateDisconnected))
+	if _, err := waitWebRTCPeerReconnect(ctx, func() webrtc.PeerConnectionState {
+		return webrtc.PeerConnectionState(state.Load())
+	}, 40*time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not recover") {
+		t.Fatalf("expired reconnect grace was not reported: %v", err)
+	}
+
+	state.Store(int32(webrtc.PeerConnectionStateDisconnected))
+	canceled, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := waitWebRTCPeerReconnect(canceled, func() webrtc.PeerConnectionState {
+		return webrtc.PeerConnectionState(state.Load())
+	}, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled reconnect wait returned %v", err)
+	}
+}
+
 func testWebRTCToneNegotiation(t *testing.T, mode string) {
 	t.Helper()
 	timeout := 15 * time.Second
