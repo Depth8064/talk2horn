@@ -868,6 +868,15 @@ func (s *server) testTone(w http.ResponseWriter, r *http.Request, session auth.S
 			if progress.Stage != "" && progress.HTTPStatus != 0 {
 				s.logger.Info("horn WebRTC status", "attempt", operation.attempt, "stage", progress.Stage, "http_status", progress.HTTPStatus)
 			}
+			if progress.Stage == "webrtc_talkback_track_assigned" {
+				s.logger.Info("horn WebRTC talkback track assigned", "attempt", operation.attempt)
+			}
+			if progress.Stage == "webrtc_talkback_track_unassigned" {
+				s.logger.Warn("horn WebRTC talkback track not assigned before deadline", "attempt", operation.attempt)
+			}
+			if progress.Stage == "webrtc_cleanup_failed" {
+				s.logger.Warn("horn WebRTC stream cleanup failed", "attempt", operation.attempt, "packets_sent", progress.FramesSent)
+			}
 			if phase != previous {
 				s.logger.Info("horn audio test progress", "attempt", operation.attempt, "phase", phase,
 					"frames_sent", progress.FramesSent, "total_frames", progress.Total)

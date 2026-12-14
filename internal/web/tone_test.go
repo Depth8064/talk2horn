@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -284,6 +285,29 @@ func TestSingleToneWebRTCGuardsAndOptions(t *testing.T) {
 		!strings.Contains(body, `name="tone_duration" min="1" max="30" step="1" value="30"`) ||
 		!strings.Contains(body, `name="tone_level" min="0" max="100" step="1" value="23"`) {
 		t.Fatalf("unexpected single-tone result: status %d, body %s", response.Code, body)
+	}
+}
+
+func TestSingleToneWebRTCCleanupDiagnostics(t *testing.T) {
+	s := toneFixture(t)
+	var logs bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&logs, nil))
+	s.webRTCTone = func(_ context.Context, _ *protect.Client, _ string, packets [][]byte, progress func(protect.ToneProgress)) error {
+		progress(protect.ToneProgress{Phase: "connecting", Stage: "webrtc_talkback_track_assigned", Total: len(packets)})
+		progress(protect.ToneProgress{Phase: "connecting", Stage: "webrtc_talkback_track_unassigned", Total: len(packets)})
+		progress(protect.ToneProgress{Phase: "sending", FramesSent: 7, Total: len(packets)})
+		progress(protect.ToneProgress{Phase: "stopping", Stage: "webrtc_cleanup_failed", FramesSent: 7, Total: len(packets)})
+		return errors.New("WebRTC audio peer connection is closed")
+	}
+	response := httptest.NewRecorder()
+	s.testTone(response, testToneRequest(toneForm()), auth.Session{})
+	if response.Code != http.StatusBadGateway ||
+		!strings.Contains(logs.String(), `"msg":"horn WebRTC talkback track assigned"`) ||
+		!strings.Contains(logs.String(), `"msg":"horn WebRTC talkback track not assigned before deadline"`) ||
+		!strings.Contains(logs.String(), `"msg":"horn WebRTC stream cleanup failed"`) ||
+		!strings.Contains(logs.String(), `"packets_sent":7`) ||
+		strings.Contains(logs.String(), "private-id") {
+		t.Fatalf("unexpected WebRTC diagnostics: status %d, logs %s", response.Code, logs.String())
 	}
 }
 

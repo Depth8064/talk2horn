@@ -506,6 +506,10 @@ stream ID as the talkback `msId`; if it fails or times out (3 seconds), keep
 using the first stream's ID. When the talkback response carries its own stream
 ID, answer the follow-up media offer (bounded wait of 2 seconds) and bind the
 same audio track to the matching transceiver in addition to the first stream.
+An unrelated follow-up offer must not count as assigning the talkback track.
+Log whether that track was assigned or the bounded wait expired, without IDs or
+signaling contents. If the wait expires, retain the existing fallback to the
+independently negotiated track.
 Cleanup removes every distinct stream. Authentication failures still stop the
 test. This is unverified against hardware.
 
@@ -513,6 +517,8 @@ test. This is unverified against hardware.
 
 - A simulated doorbell-style peer receives talkback with the second stream's
   ID, audio on two tracks, and removal of all three stream IDs.
+- An unrelated follow-up offer before the talkback offer does not prematurely
+  end the wait. A missing matching offer is reported before the bounded fallback.
 - Without a second stream or talkback stream ID, behavior matches WEB-015.
 
 ### WEB-017: Pulsed Test Tone
@@ -859,6 +865,24 @@ WebRTC peer. The resumed send schedule and reservation release after a
 disconnect were not tested end-to-end. The operator's logs establish a local
 peer disconnect after HTTP 200, but do not establish its cause or prove horn
 receipt or playback.
+
+WEB-016 and WEB-020, 2026-12-14: the operator reported HTTP 200 talkback
+followed by a local peer state of `closed` during sending. Cleanup reported
+zero packets even though transmission had started. A simulated remote peer
+closure reproduced both the closed-state error and the lost count; cleanup now
+retains the successful local-write count. An unrelated follow-up offer could
+also incorrectly end the wait for the matching talkback track. A simulated peer
+reproduced that missing-track behavior; the corrected path waits for the match
+or the existing deadline. Neither simulation establishes why the physical
+console closed its transport or proves horn receipt or playback. On Windows
+amd64, `go test -race ./internal/protect -run
+'^TestWebRTCToneNegotiatesAndSends/(doorbell_unrelated_followup|doorbell_missing_followup|peer_closes)$'
+-count=5`, the focused Protect and web tests, `npm run contracts:check`, and
+`mingw32-make docs` passed. `GOFLAGS=-p=1 mingw32-make check` passed its Go,
+build, unit and JS stages but failed the existing Chromium Web Audio analyser
+test; its error snapshot reported that the monitor fell behind. Isolated
+repeats included both passes and failures; a subsequent full `GOFLAGS=-p=1
+mingw32-make check` passed. Hardware playback remains unverified.
 
 WEB-019, 2026-12-11 on Windows amd64: `GOFLAGS=-p=1 mingw32-make check`,
 `go test -race ./internal/web -run
