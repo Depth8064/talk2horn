@@ -488,29 +488,15 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 	if err != nil {
 		return webRTCFailure("webrtc_talkback", 0, "unable to create a request identifier")
 	}
-	secondID, err := webRTCID()
-	if err != nil {
-		return webRTCFailure("webrtc_livestream", 0, "unable to create a request identifier")
-	}
-	secondSessionID, err := webRTCID()
-	if err != nil {
-		return webRTCFailure("webrtc_livestream", 0, "unable to create a session identifier")
-	}
 	livePath := webRTCRequestPath("/proxy/protect/api/tcp/livestream", url.Values{
 		"camera": {deviceID}, "channel": {"1"}, "lens": {"0"}, "requestId": {requestID},
 		"sessionId": {sessionID}, "source": {"ucore"}, "type": {"fmp4"},
 	})
-	// The doorbell reference opens a second stream on channel 2 and uses its
-	// stream ID for talkback; fall back to the first stream if it is unavailable.
-	secondPath := webRTCRequestPath("/proxy/protect/api/tcp/livestream", url.Values{
-		"camera": {deviceID}, "channel": {"2"}, "lens": {"0"}, "requestId": {secondID},
-		"sessionId": {secondSessionID}, "source": {"ucore"}, "type": {"fmp4"},
-	})
 	apiOpen, signalingOpen, requested, answered, talkbackRequested, talkbackResponded, talkbackBodySeen := false, false, false, false, false, false, false
-	secondRequested, secondDone, followupAnswered, followupExpired := false, false, false, false
+	followupAnswered, followupExpired := false, false
 	stage := "webrtc_channels"
 	streamID, pendingOffer, headerID := "", "", ""
-	secondStreamID, talkbackStream := "", ""
+	talkbackStream := ""
 	var followups []string
 	decoders := map[string]*webRTCFrameDecoder{
 		"api:1":                       {},
@@ -526,7 +512,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 	}
 	defer func() {
 		var ids []string
-		for _, id := range []string{streamID, secondStreamID, talkbackStream} {
+		for _, id := range []string{streamID, talkbackStream} {
 			if id != "" && !slices.Contains(ids, id) {
 				ids = append(ids, id)
 			}
@@ -558,21 +544,19 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 		}
 	}()
 	var trackSender *webrtc.RTPSender
-	var bodyWait, secondWait, followupWait <-chan time.Time
+	var bodyWait, followupWait <-chan time.Time
 	bodyExpired := false
 	for !talkbackResponded || !answered || (!talkbackBodySeen && !bodyExpired) ||
-		len(followups) > 0 || (talkbackStream != "" && !followupAnswered && !followupExpired) {
+		len(followups) > 0 || (talkbackStream != "" && talkbackStream != streamID && !followupAnswered && !followupExpired) {
 		if talkbackResponded && answered && bodyWait == nil {
 			bodyWait = time.After(750 * time.Millisecond)
 		}
-		if talkbackStream != "" && followupWait == nil {
+		if talkbackStream != "" && talkbackStream != streamID && followupWait == nil {
 			followupWait = time.After(2 * time.Second)
 		}
 		select {
 		case <-bodyWait:
 			bodyExpired = true
-		case <-secondWait:
-			secondDone = true
 		case <-followupWait:
 			followupExpired = true
 		case <-ctx.Done():
@@ -633,16 +617,6 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 								return webRTCFailure("webrtc_livestream", message.StatusCode, "Protect rejected the WebRTC livestream")
 							}
 						}
-						if headerID == secondID {
-							progress("connecting", "webrtc_second_livestream", message.StatusCode, 0)
-							if message.StatusCode == http.StatusUnauthorized || message.StatusCode == http.StatusForbidden {
-								c.invalidateWebRTCAuth(message.StatusCode)
-								return webRTCFailure("webrtc_livestream", message.StatusCode, "Protect sign-in is required")
-							}
-							if message.StatusCode != http.StatusOK {
-								secondDone = true
-							}
-						}
 						if headerID == talkbackID {
 							progress("connecting", "webrtc_talkback", message.StatusCode, 0)
 							if message.StatusCode < 100 || message.StatusCode > 599 {
@@ -660,12 +634,6 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 							return webRTCFailure("webrtc_livestream", 0, "invalid WebRTC stream identifier")
 						}
 						streamID = message.MSID
-					}
-					if frame.kind == webRTCFrameBody && event.channel == "api:1" && headerID == secondID && message.MSID != "" {
-						if len(message.MSID) > 256 {
-							return webRTCFailure("webrtc_livestream", 0, "invalid WebRTC stream identifier")
-						}
-						secondStreamID, secondDone = message.MSID, true
 					}
 					if frame.kind == webRTCFrameBody && event.channel == "ws:/api/ws/webrtc/signaling" && message.Type == "offer" {
 						if message.Offer == "" || pendingOffer != "" && !answered || len(followups) >= 4 {
@@ -705,16 +673,13 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				stage = "webrtc_offer"
 				progress("connecting", "webrtc_offer", 0, 0)
 			}
-			if answered && !secondRequested {
-				if err := sendWebRTCRequest(apiChannel, secondID, secondPath); err != nil {
-					return webRTCFailure("webrtc_livestream", 0, "unable to request the second WebRTC stream")
-				}
-				secondRequested = true
-				secondWait = time.After(3 * time.Second)
-			}
 			if len(followups) > 0 && (talkbackStream != "" || talkbackBodySeen || bodyExpired) {
 				for _, offer := range followups {
-					sender, failure := answerWebRTCOffer(api, peer, signaling, track, talkbackStream, offer, true)
+					followupStream := talkbackStream
+					if followupStream == streamID {
+						followupStream = ""
+					}
+					sender, failure := answerWebRTCOffer(api, peer, signaling, track, followupStream, offer, true)
 					if failure != "" {
 						progress("connecting", "webrtc_followup_failed", 0, 0)
 						continue
@@ -727,13 +692,9 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				}
 				followups = nil
 			}
-			if answered && secondDone && !talkbackRequested {
-				msID := streamID
-				if secondStreamID != "" {
-					msID = secondStreamID
-				}
+			if answered && !talkbackRequested {
 				path := webRTCRequestPath("/proxy/protect/api/tcp/talkback", url.Values{
-					"camera": {deviceID}, "msId": {msID}, "source": {"ucore"},
+					"camera": {deviceID}, "msId": {streamID}, "source": {"ucore"},
 				})
 				if err := sendWebRTCRequest(apiChannel, talkbackID, path); err != nil {
 					return webRTCFailure("webrtc_talkback", 0, "unable to request WebRTC talkback")
@@ -744,7 +705,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 			}
 		}
 	}
-	if talkbackStream != "" && !followupAnswered {
+	if talkbackStream != "" && talkbackStream != streamID && !followupAnswered {
 		progress("connecting", "webrtc_talkback_track_unassigned", 0, 0)
 	}
 	select {

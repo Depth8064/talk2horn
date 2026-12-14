@@ -60,7 +60,9 @@ redistributing. Native release archives include the WebSocket, go-opus, SIMD and
 license notices.</p>
 <p>The adjustable single-tone test uses 48 kbps Opus/WebRTC with a 50-second
 overall limit and separate format-change confirmation. WebRTC uses only
-resolved console addresses and no external STUN. Fixtures exercise signaling,
+resolved console addresses and no external STUN. The horn experiment requests
+one channel-1 livestream and uses that stream for talkback, following the
+observed native sequence. Fixtures exercise signaling,
 authentication, packet transmission and cancellation without contacting real
 hardware. The negotiation may leave the horn's talkback format selected as
 Opus; there is no automatic restore. Local transmission does not establish

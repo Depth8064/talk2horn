@@ -499,6 +499,8 @@ for the body; never delay or block audio beyond that.
 
 ### WEB-016: Doorbell-Style Talkback Stream
 
+Historical experiment superseded by WEB-021 for the horn test.
+
 The owner chose on 2026-12-10 to align the WebRTC handshake with the doorbell
 reference, as an experiment to find why the horn is silent. After the first
 stream is negotiated, request a second livestream on channel 2 and use its
@@ -609,6 +611,34 @@ the written packet count does not prove remote receipt.
   allowed grace; no packet burst occurs.
 - Failed/closed states and an expired grace stop with a useful sanitized error.
 - Cancellation during the wait exits promptly and releases the test reservation.
+
+### WEB-021: Native Horn Single-Stream Alignment
+
+On 2026-12-14 the owner requested an implementation aligned with the native
+horn capture. During that capture on Protect 7.4.114, one channel-1 livestream
+was observed, followed by a talkback request using that stream ID and an HTTP
+200 response containing the same ID. Recording began on an existing peer, so
+earlier activity is unknown; audible playback during this capture was not
+verified. An earlier Protect 7.3.74 capture also showed a single observed
+livestream and the owner confirmed audible playback, despite HTTP 500 talkback.
+
+Supersede WEB-016's second-livestream experiment: request only the channel-1
+livestream and use its ID for talkback. If the response returns that same ID,
+use the already negotiated audio track without waiting for another track.
+If it returns a distinct ID, retain WEB-016's bounded follow-up offer handling
+and fallback. Remove each distinct stream on cleanup. Keep WEB-012/013's
+authentication, cancellation, status, safety and redaction rules, and WEB-019's
+independent browser monitor. Local writes do not establish horn playback.
+
+#### Acceptance Cases
+
+- A simulated peer receives exactly one channel-1 livestream request and
+  talkback using its ID, receives Opus, and observes stream cleanup.
+- A same-ID HTTP 200 response does not trigger a duplicate track or the
+  two-second distinct-track wait. HTTP 500 remains visible and permits the
+  existing independently negotiated track; authentication errors stop sending.
+- A distinct response stream retains bounded follow-up handling and cleanup;
+  unrelated offers do not count as a matching track.
 
 ## Dependencies
 
@@ -851,6 +881,24 @@ and self-signed-console exceptions. Loopback-only native listen by default.
 No recovery/email/registration/multi-user roles in this slice.
 
 ## Verification
+
+WEB-021, 2026-12-14 on Windows amd64: `go test -race .\internal\protect
+-run '^TestWebRTCToneNegotiatesAndSends$' -count=3`, `go test -race
+.\internal\web -run '^(TestToneMonitor|TestSingleTone)' -count=1`, `go vet
+./...`, `go build ./...`, `mingw32-make check-assets check-contracts`, and
+`mingw32-make docs` with the existing Hugo 0.169.0 on PATH passed. The
+simulated peer received audio; physical horn playback remains unverified.
+
+`$env:GOFLAGS='-p=1'; mingw32-make check` was stopped after its Go stage
+reported a cancellation-test failure; an earlier run also reported a
+follow-up test scheduling-drift failure. The cancellation test passed in a
+focused rerun, as did the shortened follow-up fixture. Separately,
+`mingw32-make test-js test-e2e check-assets check-contracts` passed the 14
+unit and 6 HTTP tests but stopped at the browser suite: 52 passed, 3 skipped,
+and Chromium's Web Audio analyser assertion failed. `npm run test:smoke --
+--grep 'computer monitor plays streamed PCM' --repeat-each=3` failed the same
+assertion in all three repetitions. These checks do not verify audible PC or
+horn playback.
 
 WEB-020, 2026-12-14 on Windows amd64: `go test -race ./internal/protect
 -run '^TestWebRTCPeerReconnectWait$' -count=5`,
