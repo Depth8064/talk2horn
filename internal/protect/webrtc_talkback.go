@@ -436,6 +436,12 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 	deviceID string, frames [][]byte, events <-chan webRTCEvent, enqueue func(webRTCEvent),
 	progress func(string, string, int, int), bodyReport func(string),
 ) (result error) {
+	sentFrames := 0
+	report := progress
+	progress = func(phase, stage string, status, sent int) {
+		sentFrames = max(sentFrames, sent)
+		report(phase, stage, status, sent)
+	}
 	openChannel := func(label string) (*webrtc.DataChannel, error) {
 		channel, err := peer.CreateDataChannel(label, nil)
 		if err != nil {
@@ -545,7 +551,7 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 			}
 		}
 		if err != nil {
-			progress("stopping", "webrtc_cleanup_failed", 0, 0)
+			progress("stopping", "webrtc_cleanup_failed", 0, sentFrames)
 			if result == nil {
 				result = webRTCFailure("webrtc_cleanup", 0, "unable to end the WebRTC stream cleanly")
 			}
@@ -715,9 +721,8 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 					}
 					if sender != nil {
 						go drainWebRTCRTCP(sender)
-					}
-					if talkbackStream != "" {
 						followupAnswered = true
+						progress("connecting", "webrtc_talkback_track_assigned", 0, 0)
 					}
 				}
 				followups = nil
@@ -738,6 +743,9 @@ func (c *Client) runWebRTCAudio(ctx context.Context, api *webrtc.API, peer *webr
 				progress("connecting", "webrtc_talkback", 0, 0)
 			}
 		}
+	}
+	if talkbackStream != "" && !followupAnswered {
+		progress("connecting", "webrtc_talkback_track_unassigned", 0, 0)
 	}
 	select {
 	case <-ctx.Done():
