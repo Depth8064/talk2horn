@@ -897,8 +897,11 @@ focused rerun, as did the shortened follow-up fixture. Separately,
 unit and 6 HTTP tests but stopped at the browser suite: 52 passed, 3 skipped,
 and Chromium's Web Audio analyser assertion failed. `npm run test:smoke --
 --grep 'computer monitor plays streamed PCM' --repeat-each=3` failed the same
-assertion in all three repetitions. These checks do not verify audible PC or
-horn playback.
+assertion in all three repetitions. On the unchanged main baseline,
+`npm run test:smoke -- --grep 'computer monitor plays streamed PCM' --workers=1`
+passed; on this change, `npm run test:smoke -- --grep 'computer monitor plays
+streamed PCM' --repeat-each=3 --workers=1` passed all three repetitions. These
+checks do not verify audible PC or horn playback.
 
 WEB-020, 2026-12-14 on Windows amd64: `go test -race ./internal/protect
 -run '^TestWebRTCPeerReconnectWait$' -count=5`,
