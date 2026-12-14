@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -25,6 +26,7 @@ import (
 )
 
 const webRTCToneTimeout = 50 * time.Second
+const webRTCPeerReconnectGrace = 3 * time.Second
 
 type webRTCEvent struct {
 	channel string
@@ -923,6 +925,17 @@ func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *
 		if err := waitUntil(ctx, deadline); err != nil {
 			return err
 		}
+		if state := peer.ConnectionState(); state == webrtc.PeerConnectionStateDisconnected ||
+			state == webrtc.PeerConnectionStateConnecting {
+			progress("connecting", "webrtc_reconnecting", 0, i)
+			grace := min(webRTCPeerReconnectGrace, driftLimit-drift)
+			disconnectedAt, err := waitWebRTCPeerReconnect(ctx, peer.ConnectionState, grace)
+			if err != nil {
+				return err
+			}
+			pause := time.Since(disconnectedAt)
+			start, deadline, drift = start.Add(pause), deadline.Add(pause), drift+pause
+		}
 		if late := time.Since(deadline); late > audio.OpusFrameDuration {
 			if late > 250*time.Millisecond {
 				return errors.New("WebRTC audio test stopped after a scheduling hitch")
@@ -932,9 +945,10 @@ func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *
 		if drift > driftLimit {
 			return errors.New("WebRTC audio test stopped after excessive scheduling drift")
 		}
-		if peer.ConnectionState() != webrtc.PeerConnectionStateConnected {
-			return errors.New("WebRTC audio peer disconnected")
+		if state := peer.ConnectionState(); state != webrtc.PeerConnectionStateConnected {
+			return fmt.Errorf("WebRTC audio peer connection is %s", state)
 		}
+
 		if err := track.WriteSample(media.Sample{Data: frame, Duration: audio.OpusFrameDuration}); err != nil {
 			return errors.New("WebRTC audio transmission interrupted")
 		}
@@ -943,4 +957,28 @@ func sendWebRTCPackets(ctx context.Context, peer *webrtc.PeerConnection, track *
 	}
 	progress("draining", "", 0, len(frames))
 	return waitUntil(ctx, lastWrite.Add(300*time.Millisecond))
+}
+
+func waitWebRTCPeerReconnect(ctx context.Context, state func() webrtc.PeerConnectionState, grace time.Duration) (time.Time, error) {
+	disconnectedAt := time.Now()
+	deadline := disconnectedAt.Add(grace)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		switch current := state(); current {
+		case webrtc.PeerConnectionStateConnected:
+			return disconnectedAt, nil
+		case webrtc.PeerConnectionStateFailed, webrtc.PeerConnectionStateClosed:
+			return time.Time{}, fmt.Errorf("WebRTC audio peer connection is %s", current)
+		}
+		if !time.Now().Before(deadline) {
+			return time.Time{}, fmt.Errorf("WebRTC audio peer connection did not recover from %s within %s",
+				state(), grace)
+		}
+		select {
+		case <-ctx.Done():
+			return time.Time{}, ctx.Err()
+		case <-ticker.C:
+		}
+	}
 }
